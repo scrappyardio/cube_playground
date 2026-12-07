@@ -3175,6 +3175,20 @@
       for (let y of used)
         x < y && Math.min(dSeg(L[x].a, L[y]), dSeg(L[x].b, L[y]), dSeg(L[y].a, L[x]), dSeg(L[y].b, L[x])) < tolC && (comp[root(x)] = root(y));
     let compOf = L.map((l) => root(l.id)),
+      compSize = (() => {
+        let bbs = new Map();
+        for (let i of used) {
+          let c = root(i),
+            b = bbs.get(c) || [1 / 0, 1 / 0, -1 / 0, -1 / 0];
+          for (let p of [L[i].a, L[i].b]) (b[0] = Math.min(b[0], p[0])), (b[1] = Math.min(b[1], p[1])), (b[2] = Math.max(b[2], p[0])), (b[3] = Math.max(b[3], p[1]));
+          bbs.set(c, b);
+        }
+        return new Map([...bbs].map(([c, b]) => [c, Math.hypot(b[2] - b[0], b[3] - b[1])]));
+      })(),
+      // группа из одних коротких для своего предмета линий (меньше 6 линий, ни одной длиннее 10% размера
+      // предмета) — случайное схождение мелочи с разных концов большого предмета, а не точка схода.
+      // Мерим по предмету, а не по всему рисунку: у маленькой коробки на широкой сцене рёбра короткие.
+      weak = (ids) => ids.length < 6 && Math.max(...ids.map((i) => L[i].len / (compSize.get(compOf[i]) || diag))) < 0.1,
       // жадный поиск точек схода в наборе линий
       detect = (pool) => {
         let out = [];
@@ -3213,8 +3227,10 @@
             pool = pool.filter((i) => i !== ins[0]);
             continue;
           }
-          // несколько коротких линий с разных концов большого предмета случайно сходятся где угодно
-          if (ins.length < 5 && ins.reduce((g, i) => g + L[i].len, 0) / ins.length < 2.2 * minLen) {
+          // несколько коротких линий с разных концов большого предмета случайно сходятся где угодно:
+          // группа из одних коротких линий (ни одной длиннее 4 минимальных, вместе меньше четверти рисунка)
+          // точкой схода не считается
+          if (weak(ins)) {
             pool = pool.filter((i) => !ins.includes(i));
             continue;
           }
@@ -3282,7 +3298,7 @@
       }
       vps = vps
         .map((P, k) => ({ v: groups[k].length >= 3 ? refine(groups[k]) : P.v, ids: groups[k], comps: new Set(groups[k].map((i) => compOf[i])) }))
-        .filter((P) => P.ids.length >= 3 && distinct(P.ids) >= 3);
+        .filter((P) => P.ids.length >= 3 && distinct(P.ids) >= 3 && !weak(P.ids));
     }
     // в пиксели: конечная точка или направление (бесконечно далёкая точка)
     let far = 60 * diag;
@@ -3456,7 +3472,7 @@
             let e = onHorizon({ ids: [A.id, B.id] }, hn);
             if (e.max > 1) continue;
             let ids = free.filter((l) => compOf[l.id] === compOf[A.id] && sinTo(L[l.id], e.v) <= L[l.id].sTau).map((l) => l.id);
-            if (distinct(ids) < 2) continue;
+            if (distinct(ids) < 2 || weak(ids)) continue;
             let len = ids.reduce((g, i) => g + L[i].len, 0);
             (!best || len > best.len) && (best = { v: e.v, ids, len });
           }
