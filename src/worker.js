@@ -478,7 +478,18 @@
           if (d === i) continue;
           let u = m[d],
             y = m[i];
-          if (y.len > u.len || u.tool !== y.tool) continue;
+          if (y.len > u.len) continue;
+          // Склейка из повторного разбора: пунктир и его короткое продолжение на той же прямой.
+          if (glued(t, u.members, y.members)) {
+            if (cutConflict(t, u.members, y.members) || F(u.d, y.d) > 12) continue;
+            let R = Bt([...u.pts, ...y.pts], [...u.members, ...y.members], { hidden: u.hidden, pieces: u.pieces + y.pieces, tool: u.tool });
+            if (!(R.rms > Math.max(3, a))) {
+              (m[d] = R), m.splice(i, 1), (h = !0);
+              break t;
+            }
+            continue;
+          }
+          if (u.tool !== y.tool) continue;
           let S = y.len < 40;
           if (F(u.d, y.d) > (S ? o * 2.4 : o)) continue;
           let $ = Et(u, y.a),
@@ -1116,6 +1127,12 @@
           ? A.push((p[6] - k) * 300, (p[7] - d[0]) * 300, (p[8] - d[1]) * 300)
           : A.push(p[7] / m, p[8] / m);
         let c = xt(w);
+        // Куб не должен «уезжать» в точку: при сильно вытянутом рисунке устойчивая функция потерь
+        // иначе выгоднее всего сжимает куб, и правильного куба на листе не видно.
+        let xs = w.P.map((q) => q[0]),
+          ys = w.P.map((q) => q[1]),
+          ext = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+        A.push(Math.max(0, Math.log((0.2 * n) / Math.max(ext, 1e-6 * n))) * 20);
         return A.push(Math.max(0, c - b) * h), A.push(R * 200), a.box && A.push(p[9] / 2.5, p[10] / 2.5), A;
       },
       u = [],
@@ -2053,6 +2070,13 @@
         for (let j of Bm) for (let d of segs[j].cut || []) if (c.id === d.id && c.side !== d.side) return !0;
     return !1;
   }
+  // Две линии склеены повторным разбором: у их отрезков одна метка склейки с разных сторон.
+  function glued(segs, A, Bm) {
+    for (let i of A)
+      for (let g of segs[i].glue || [])
+        for (let j of Bm) for (let q of segs[j].glue || []) if (g.id === q.id && g.side !== q.side) return !0;
+    return !1;
+  }
   var cutSeq = 0;
   // Разрезает отрезок по индексу точки; обе части помнят разрез и не сольются обратно.
   function splitSeg(s, k, id) {
@@ -2134,6 +2158,7 @@
       diag = N(all).diag || 1,
       tol = Math.max(8, 0.02 * diag),
       out = [],
+      outJ = [],
       seen = [];
     lines.forEach((L, li) => {
       if (L.len < 0.08 * diag) return;
@@ -2152,6 +2177,26 @@
         }
       });
     });
+    // Пунктир, продолженный коротким сплошным куском (дорисовано карандашом или распознано на картинке
+    // как сплошная линия): обычно куски разного вида не сливаются, а если у стыка начинается ещё одна линия,
+    // стык принимается за угол. Тогда угол коробки встаёт на конец пунктира, и всё у дальнего торца
+    // разваливается. Склеиваем такие пары: кусок лежит на продолжении линии и заметно короче неё.
+    lines.forEach((L) => {
+      lines.forEach((S) => {
+        if (S === L || L.hidden === S.hidden || S.len > 0.5 * L.len || S.len < 0.02 * diag || F(L.d, S.d) > 10) return;
+        let ends = [S.a, S.b],
+          k = ends.findIndex((p) => Math.min(Math.hypot(p[0] - L.a[0], p[1] - L.a[1]), Math.hypot(p[0] - L.b[0], p[1] - L.b[1])) <= tol);
+        if (k < 0) return;
+        let far = ends[1 - k],
+          tf = ct(L, far),
+          ext = tf > L.t1 ? tf - L.t1 : L.t0 - tf;
+        if (ext < 0.6 * S.len || Et(L, far) > tol + 0.18 * S.len) return;
+        let id = ++cutSeq,
+          side = new Map([...L.members.map((i) => [i, 0]), ...S.members.map((i) => [i, 1])]);
+        outJ.push({ m: m.map((s, i) => (side.has(i) ? { ...s, glue: [...(s.glue || []), { id, side: side.get(i) }] } : s)), score: 2e4 + S.len });
+      });
+    });
+    out.push(...outJ);
     // короткий обрывок (крючок, хвост штриха), который мешает собрать углы
     let lens = lines.map((L) => L.len).sort((a, b) => a - b),
       med = lens[lens.length >> 1] || 1;

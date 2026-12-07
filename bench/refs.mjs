@@ -54,3 +54,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`копия образца 145389 со скриншота: баллы ${res.map((d) => d.score.total).join(", ")} — ${bad.length ? "СНОВА ЛОЖНАЯ ОШИБКА ПРОПОРЦИЙ" : "без ложной ошибки пропорций"}`);
   if (bad.length) process.exitCode = 1;
 }
+// Длинная коробка со скриншота: хвост пунктира распознан сплошной линией, у стыка лишний штрих.
+// Раньше правый торец выпадал из разбора («проверка неполная»), правильная коробка уходила от рисунка.
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const R = await import("./repro_longbox.mjs");
+  const res = ["solid", "hidden"].flatMap((tail) => [true, false].map((stray) => R.check({ tail, stray })));
+  const bad = res.filter((x) => !x.ok);
+  console.log(`длинная коробка со скриншота (хвост пунктира отдельной линией): ${bad.length ? "СНОВА РАЗВАЛИВАЕТСЯ" : "дальний торец разобран верно"} — баллы ${res.map((x) => x.b?.diag.score.total).join(", ")}, углы не на месте на ${res.map((x) => x.d.toFixed(0)).join(", ")}`);
+  if (bad.length) process.exitCode = 1;
+}
