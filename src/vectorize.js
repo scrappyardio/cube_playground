@@ -759,7 +759,7 @@ var Vectorize = (() => {
     }
     const minLen = Math.max(2.5, 0.8 * sw); // штрих пунктира короче своей ширины на скелете
     edges = edges.filter((e) => plen(e.pts) >= minLen || (e.a >= 0 && deg.get(e.a) >= 3) || (e.b >= 0 && deg.get(e.b) >= 3));
-    if (edges.length > 700) return { error: "busy", strokes: [] };
+    if (edges.length > (opt.maxEdges || 700)) return { error: "busy", strokes: [] };
     let strokes = [];
     for (const e of edges) {
       // конец «ножки» буквы T уже лежит на пересекаемой линии — его не трогаем
@@ -783,7 +783,8 @@ var Vectorize = (() => {
     // давали «проверка неполная». Убираем их и короткие кусочки, которые держатся только за них.
     // Если после этого рисунка почти не остаётся (куб обрезан впритык), ничего не убираем.
     let cut = 0;
-    {
+    // для рисунка целиком (opt.keepEdge) линии за краем кадра — обычное дело: улица, комната
+    if (!opt.keepEdge) {
       const IW = W * f,
         IH = H * f,
         band = Math.max(4, 1.5 * sw * f),

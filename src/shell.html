@@ -56,7 +56,7 @@ h1 { font-size: 19px; line-height: 1.1; margin: 0; font-weight: 700; letter-spac
 .grp { display: flex; gap: 3px; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 3px; align-items: center }
 .grp button, .file { border: 0; background: none; border-radius: 6px; padding: 5px 9px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink) }
 .grp button:hover:not(:disabled), .file:hover { background: color-mix(in srgb, var(--ink) 7%, transparent) }
-.grp button[aria-pressed="true"] { background: var(--ink); color: var(--paper) }
+.grp button[aria-pressed="true"], .grp button[aria-pressed="true"]:hover { background: var(--ink); color: var(--paper) }
 .grp button:disabled { opacity: .35; cursor: default }
 .grp svg { width: 17px; height: 17px; flex: none }
 .grp .icon { padding: 5px 7px }
@@ -113,7 +113,7 @@ h1 { font-size: 19px; line-height: 1.1; margin: 0; font-weight: 700; letter-spac
 
 /* ---------- тренажёр: сцена ---------- */
 .tabs button { font-weight: 600 }
-body[data-tab="scene"] .check-only, body[data-tab="scene"] #help { display: none !important }
+body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab="whole"] .check-only, body[data-tab="whole"] #help { display: none !important }
 .scenework { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px }
 #scCv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; cursor: grab }
 #scCv.drag { cursor: grabbing }
@@ -145,6 +145,35 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help { display: none
 @media (max-width: 900px) {
   .scenework { grid-template-columns: minmax(0, 1fr) }
   #sceneTab .stage { flex: none; height: 62vh; min-height: 340px }
+}
+
+/* ---------- рисунок целиком ---------- */
+#whCv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; cursor: grab }
+#whCv.drag { cursor: grabbing }
+#whCv.moveref { cursor: move }
+.whslot { display: inline-flex; align-items: center; gap: 2px }
+.whslot .x { padding: 5px 6px; color: var(--muted) }
+.whgo { font-weight: 600 }
+.whgo[aria-pressed="true"] { background: var(--ink); color: var(--paper) }
+.whalpha { width: 90px; accent-color: var(--ink) }
+.whempty { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; pointer-events: none }
+.whempty > div { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 20px; max-width: 460px; pointer-events: auto }
+.whempty h3 { margin: 0 0 6px; font-size: 16px }
+.whempty ol { margin: 0; padding-left: 20px; color: var(--muted); font-size: 13.5px; display: grid; gap: 4px }
+.whempty .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px }
+.whempty .row button, .whempty .row label { font-size: 13px }
+.whthumb { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px }
+.whscore { display: flex; align-items: baseline; gap: 12px }
+.whscore b { font: 700 34px var(--mono); line-height: 1 }
+.whscore span { font-size: 15px; font-weight: 600 }
+.whstats { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 13px; color: var(--muted) }
+.whstats i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 7px; vertical-align: -1px }
+.whvps li .nm { cursor: default }
+.whboxes .issue { cursor: pointer }
+.whissues .issue[data-lines] { cursor: pointer }
+.whkbd { line-height: 2; font-size: 12.5px; color: var(--muted) }
+@media (max-width: 900px) {
+  #wholeTab .stage { flex: none; height: 62vh; min-height: 340px }
 }
 
 /* ---------- образец для срисовки ---------- */
@@ -264,6 +293,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help { display: none
     <div class="seg tabs" role="tablist" aria-label="Раздел">
       <button id="tabCheck" role="tab" aria-pressed="true" aria-selected="true" title="Нарисовать куб и проверить его">Проверка</button>
       <button id="tabScene" role="tab" aria-pressed="false" aria-selected="false" title="Тренажёр: сцена из предметов с линиями к горизонту">Сцена</button>
+      <button id="tabWhole" role="tab" aria-pressed="false" aria-selected="false" title="Проверить готовый рисунок целиком: вставь референс и свой рисунок из буфера обмена">Рисунок целиком</button>
     </div>
     <div class="seg check-only" role="group" aria-label="Задание">
       <button id="mFree" aria-pressed="true">Свободный рисунок</button>
@@ -452,6 +482,71 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help { display: none
       </section>
     </aside>
   </main>
+  <main class="scenework" id="wholeTab" hidden>
+    <section class="stagewrap">
+      <div class="toolbar" role="toolbar" aria-label="Рисунок целиком">
+        <div class="grp" role="group" aria-label="Куда вставить картинку из буфера">
+          <span class="whslot"><button id="whSlotRef" class="whgo" aria-pressed="true" title="Следующая картинка (⌘V) станет референсом">1. Референс</button><button id="whClrRef" class="x icon" title="Убрать референс" aria-label="Убрать референс" hidden>×</button></span>
+          <span class="whslot"><button id="whSlotDrw" class="whgo" aria-pressed="false" title="Следующая картинка (⌘V) станет твоим рисунком — его я проверю">2. Мой рисунок</button><button id="whClrDrw" class="x icon" title="Убрать рисунок" aria-label="Убрать рисунок" hidden>×</button></span>
+        </div>
+        <div class="grp">
+          <button id="whPaste" title="Вставить картинку из буфера обмена в выбранное место (⌘V)"><svg viewBox="0 0 20 20"><rect x="4.5" y="3.5" width="11" height="14" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 3.5v-1h5v1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span>Вставить</span></button>
+          <label class="file" title="Выбрать картинку на диске"><svg viewBox="0 0 20 20"><path d="M3.5 6.5v9h13v-9h-6l-1.5-2h-5.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>Файл…</span><input type="file" id="whFile" accept="image/*" hidden></label>
+        </div>
+        <div class="grp" role="group" aria-label="Как показать референс">
+          <button data-wv="side" title="Референс слева, рисунок справа">Рядом</button>
+          <button data-wv="over" title="Референс полупрозрачно под рисунком. Shift + перетаскивание двигает референс, Shift + колесо — масштаб">Поверх</button>
+          <button data-wv="drw" title="Только мой рисунок">Без референса</button>
+          <input id="whAlpha" class="whalpha" type="range" min="0.1" max="1" step="0.05" aria-label="Прозрачность референса" title="Насколько виден референс" hidden>
+          <button id="whAlign" title="Вернуть референс на место (под рисунок целиком)" hidden>Совместить</button>
+        </div>
+      </div>
+      <div class="stage" id="whStage">
+        <canvas id="whCv" aria-label="Рисунок с точками схода и горизонтом"></canvas>
+        <div class="badge" id="whBadge" hidden></div>
+        <div class="whempty" id="whEmpty">
+          <div>
+            <h3>Проверка рисунка целиком</h3>
+            <ol>
+              <li>Скопируй референс — фото или картинку, с которой рисуешь (<kbd>⌃⇧⌘4</kbd> на Mac снимает область экрана в буфер) — и нажми <kbd>⌘V</kbd>. Можно пропустить.</li>
+              <li>Скопируй свой рисунок и снова нажми <kbd>⌘V</kbd>.</li>
+              <li>Я найду точки схода и горизонт и покажу линии, которые сходятся не туда.</li>
+            </ol>
+            <div class="row"><button class="ghost" id="whSkip">Без референса — сразу рисунок</button><button class="ghost" id="whDemo">Пример</button></div>
+          </div>
+        </div>
+        <div class="drop" id="whDrop" hidden><span>Отпусти картинку</span></div>
+        <div class="zoom">
+          <button id="whFit" title="Показать всё (F)">Всё</button>
+          <button id="whFitVP" title="Показать все точки схода (V)">Точки схода</button>
+        </div>
+      </div>
+      <div class="layers" role="group" aria-label="Что показать">
+        <button id="whLVp" class="chip" aria-pressed="true">Линии к точкам схода <kbd>T</kbd></button>
+        <button id="whLHor" class="chip" aria-pressed="true">Горизонт <kbd>H</kbd></button>
+        <button id="whLLines" class="chip" aria-pressed="true">Распознанные линии <kbd>L</kbd></button>
+        <button id="whLFix" class="chip answer" aria-pressed="true">Как надо <kbd>Space</kbd></button>
+        <button id="whLBoxes" class="chip" aria-pressed="false">Коробки <kbd>B</kbd></button>
+        <span class="status" id="whStatus"></span>
+      </div>
+    </section>
+    <aside class="report scpanel" id="whReport">
+      <section class="card" id="whSum"></section>
+      <section class="card" id="whIssuesCard" hidden><h2>Что поправить</h2><ul class="issues whissues" id="whIssues"></ul></section>
+      <section class="card" id="whVpCard" hidden><h2>Точки схода</h2><ul class="olist whvps" id="whVps"></ul><p class="small">Наведи на точку в списке — останутся только её линии.</p></section>
+      <section class="card" id="whBoxCard" hidden><h2>Коробки по отдельности</h2><ul class="issues whboxes" id="whBoxes"></ul><p class="small">Каждая узнанная коробка разобрана как во вкладке «Проверка», со своей камерой. Щелчок — показать её.</p></section>
+      <section class="card">
+        <h2>Как это работает</h2>
+        <ul class="tips">
+          <li>Рисунок делится на предметы — линии, которые касаются друг друга. У каждого предмета ищутся группы линий, сходящихся в одну <b>точку схода</b>; одинаковые точки разных предметов объединяются.</li>
+          <li><b>Горизонт</b> — уровень глаз: на нём лежат точки схода всех горизонтальных линий, как бы ни были повёрнуты предметы. Он перпендикулярен вертикалям (или линии к третьей точке схода).</li>
+          <li><b>Красная линия</b> почти идёт в точку схода своего направления, но мимо; зелёный пунктир — как она должна идти от угла. <b>Оранжевая</b> — чуть мимо. <b>Серая</b> — направление, с которым сравнить нечего.</li>
+          <li>Референс только для сравнения глазами: проверяется твой рисунок сам по себе.</li>
+        </ul>
+        <p class="whkbd"><kbd>⌘V</kbd> вставить · <kbd>F</kbd> всё · <kbd>V</kbd> точки схода · колесо — масштаб · перетаскивание — сдвиг</p>
+      </section>
+    </aside>
+  </main>
   <dialog class="jdlg" id="journal" aria-labelledby="jTitle">
     <div class="jhead">
       <h2 id="jTitle">Журнал прогресса</h2>
@@ -476,5 +571,6 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help { display: none
 <!--WORKER-->
 <!--APP-->
 <!--SCENE-->
+<!--WHOLE-->
 
 </body></html>

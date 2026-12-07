@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import fs from "node:fs";
 import { makeCase } from "../bench/cases.mjs";
+import { makeScene } from "../bench/whole.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
@@ -563,6 +564,96 @@ try {
   ok(errors.length === 0, "ошибок в консоли нет" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 
+  // 9и. «Рисунок целиком»: референс и рисунок из буфера обмена, общие точки схода и горизонт
+  console.log("Рисунок целиком");
+  ({ ctx, page, errors } = await openPage(browser, { storage: "" }));
+  await page.click("#tabWhole");
+  await page.waitForTimeout(200);
+  ok((await page.locator("#wholeTab").isVisible()) && (await page.locator("main.work").isHidden()) && (await page.locator("#whEmpty").isVisible()), "вкладка открывается, подсказка что вставить");
+  ok(await page.evaluate(() => location.hash === "#whole"), "адрес вкладки: #whole");
+  // картинки рисуем прямо в браузере
+  const pngOf = (segs, o = {}) =>
+    page.evaluate(({ segs, o }) => {
+      const cv = document.createElement("canvas");
+      (cv.width = o.w || 1600), (cv.height = o.h || 1000);
+      const g = cv.getContext("2d");
+      (g.fillStyle = o.bg || "#fff"), g.fillRect(0, 0, cv.width, cv.height);
+      (g.strokeStyle = o.ink || "#222"), (g.lineWidth = 2.6), (g.lineCap = "round");
+      for (const [p, q] of segs) g.beginPath(), g.moveTo(p[0], p[1]), g.lineTo(q[0], q[1]), g.stroke();
+      return cv.toDataURL("image/png");
+    }, { segs, o });
+  const pasteW = (dataUrl) =>
+    page.evaluate(async (u) => {
+      const b = await (await fetch(u)).blob(), dt = new DataTransfer();
+      dt.items.add(new File([b], "shot.png", { type: "image/png" }));
+      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true }));
+    }, dataUrl);
+  const sceneSegs = (name, seed) => makeScene(name, seed).strokes.map((q) => [q.pts[0], q.pts.at(-1)]);
+  const wRes = () => page.evaluate(() => { const r = window.perspectiveWhole.result; return r && { n: r.vps.length, err: r.stats.err, issues: r.issues.map((i) => i.kind), score: r.score, boxes: r.boxes.length, hor: !!r.horizon }; });
+  const waitWhole = () => page.waitForFunction(() => window.perspectiveWhole.result && !window.perspectiveWhole.pending, null, { timeout: 60000 });
+  const checkStrokes = await page.evaluate(() => JSON.stringify(window.perspectiveChecker.state.strokes));
+  // 1) референс (⌘V), 2) свой рисунок (⌘V) — с одной линией мимо точки схода
+  await pasteW(await pngOf(sceneSegs("ok_visible", 3), { w: 1600, h: 1000, ink: "#555" }));
+  await page.waitForFunction(() => !!window.perspectiveWhole.ref, null, { timeout: 15000 });
+  ok(await page.evaluate(() => window.perspectiveWhole.state.slot === "drw" && document.getElementById("whSlotDrw").getAttribute("aria-pressed") === "true"), "референс вставлен, следующая картинка — мой рисунок");
+  await pasteW(await pngOf(sceneSegs("bad_line_visible", 2)));
+  await waitWhole();
+  let wr = await wRes();
+  ok(wr && wr.n >= 4 && wr.hor && wr.err >= 1 && wr.issues.includes("miss"), `рисунок разобран: точек схода ${wr && wr.n}, горизонт, линия мимо точки найдена (${wr && wr.issues.join(",")}), балл ${wr && wr.score}`);
+  ok(wr.boxes >= 1 && (await page.locator("#whBoxes .issue[data-box]").count()) >= 1, `коробки по отдельности: ${wr.boxes}`);
+  ok((await page.evaluate(() => JSON.stringify(window.perspectiveChecker.state.strokes))) === checkStrokes, "вставка во вкладке не трогает лист «Проверки»");
+  ok(/ошибок: 1/.test(await page.locator("#whBadge").textContent()), "плашка: " + (await page.locator("#whBadge").textContent()));
+  if (shots) await page.screenshot({ path: path.join(shots, "12-whole.png") });
+  // щелчок по замечанию — подсветка его линий
+  await page.click("#whIssues .issue[data-lines]");
+  ok(await page.evaluate(() => document.querySelector("#whIssues .issue.on") !== null), "замечание подсвечивается по щелчку");
+  // референс поверх, прозрачность, без референса
+  await page.click('#wholeTab [data-wv="over"]');
+  ok(await page.locator("#whAlpha").isVisible(), "режим «Поверх»: ползунок прозрачности");
+  if (shots) await page.screenshot({ path: path.join(shots, "13-whole-over.png") });
+  await page.click('#wholeTab [data-wv="drw"]');
+  ok(await page.locator("#whAlpha").isHidden(), "режим «Без референса»");
+  for (const k of ["t", "h", "l", "b", " ", "f", "v"]) await page.keyboard.press(k === " " ? "Space" : k);
+  // после перезагрузки картинки на месте, рисунок разобран заново
+  await page.reload();
+  await page.waitForFunction(() => window.perspectiveWhole);
+  await waitWhole();
+  wr = await wRes();
+  ok((await page.locator("#wholeTab").isVisible()) && (await page.evaluate(() => !!window.perspectiveWhole.ref)) && wr && wr.err >= 1, "после перезагрузки: вкладка, референс и рисунок на месте, разбор тот же");
+  // правильная сцена — без ошибок; тёмный рисунок на светлом и светлый на тёмном
+  await page.click("#whSlotDrw");
+  await page.evaluate(() => (window.__prevWhole = window.perspectiveWhole.result));
+  await pasteW(await pngOf(sceneSegs("ok_visible", 5), { bg: "#202024", ink: "#e8e8ea" }));
+  await page.waitForFunction(() => window.perspectiveWhole.result && window.perspectiveWhole.result !== window.__prevWhole && !window.perspectiveWhole.pending, null, { timeout: 60000 });
+  wr = await wRes();
+  ok(wr && wr.err === 0 && !wr.issues.some((k) => k === "miss" || k === "offhor"), `правильная сцена (светлые линии на тёмном): ошибок нет, балл ${wr && wr.score}`);
+  // убрать рисунок и референс — снова подсказка
+  await page.click("#whClrDrw");
+  await page.click("#whClrRef");
+  ok(await page.locator("#whEmpty").isVisible(), "убрать картинки — снова подсказка");
+  // пример по кнопке
+  await page.click("#whDemo");
+  await waitWhole();
+  wr = await wRes();
+  ok(wr && wr.err >= 1, `пример: найдена линия мимо точки схода (балл ${wr && wr.score})`);
+  // текст в буфере — подсказка
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", "привет");
+    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true }));
+  });
+  ok(/текст/.test(await page.locator("#whStatus").textContent()), "текст в буфере: подсказка");
+  ok(errors.length === 0, "ошибок в консоли нет" + (errors.length ? ": " + errors.join(" | ") : ""));
+  await ctx.close();
+  // без Worker — тот же разбор в основном потоке
+  ({ ctx, page, errors } = await openPage(browser, { noWorker: true, storage: "" }));
+  await page.click("#tabWhole");
+  await page.click("#whDemo");
+  await page.waitForFunction(() => window.perspectiveWhole.result && !window.perspectiveWhole.pending, null, { timeout: 60000 });
+  ok((await page.evaluate(() => window.perspectiveWhole.result.stats.err)) >= 1, "без Worker: пример разобран");
+  ok(errors.length === 0, "ошибок в консоли нет" + (errors.length ? ": " + errors.join(" | ") : ""));
+  await ctx.close();
+
   // 10. Без Web Worker анализ идёт в основном потоке тем же кодом
   console.log("Запасной режим без Worker");
   ({ ctx, page, errors } = await openPage(browser, { noWorker: true, storage: "" }));
@@ -594,6 +685,12 @@ try {
   const sw3 = await page.evaluate(() => document.documentElement.scrollWidth);
   ok(sw3 <= 390 && (await page.locator("#scCv").isVisible()), `«Сцена» на телефоне без прокрутки вбок (ширина ${sw3})`);
   if (shots) await page.screenshot({ path: path.join(shots, "11-phone-scene.png"), fullPage: true });
+  await page.click("#tabWhole");
+  await page.click("#whDemo");
+  await page.waitForFunction(() => window.perspectiveWhole.result && !window.perspectiveWhole.pending, null, { timeout: 60000 });
+  const sw4 = await page.evaluate(() => document.documentElement.scrollWidth);
+  ok(sw4 <= 390 && (await page.locator("#whCv").isVisible()), `«Рисунок целиком» на телефоне без прокрутки вбок (ширина ${sw4})`);
+  if (shots) await page.screenshot({ path: path.join(shots, "14-phone-whole.png"), fullPage: true });
   await ctx.close();
 } finally {
   await browser.close();

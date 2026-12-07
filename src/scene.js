@@ -692,17 +692,17 @@
   function setTab(tab) {
     S.tab = tab;
     document.body.dataset.tab = tab;
-    const sc = tab === "scene";
+    const sc = tab === "scene",
+      wh = tab === "whole";
     $("sceneTab").hidden = !sc;
-    document.querySelector("main.work").hidden = sc;
-    $("tabCheck").setAttribute("aria-pressed", !sc);
-    $("tabScene").setAttribute("aria-pressed", sc);
-    $("tabCheck").setAttribute("aria-selected", !sc);
-    $("tabScene").setAttribute("aria-selected", sc);
+    $("wholeTab").hidden = !wh;
+    document.querySelector("main.work").hidden = sc || wh;
+    for (const [id, on] of [["tabCheck", !sc && !wh], ["tabScene", sc], ["tabWhole", wh]]) $(id).setAttribute("aria-pressed", on), $(id).setAttribute("aria-selected", on);
     try {
-      history.replaceState(null, "", sc ? "#scene" : location.pathname + location.search);
+      history.replaceState(null, "", sc ? "#scene" : wh ? "#whole" : location.pathname + location.search);
     } catch {}
     save();
+    window.dispatchEvent(new CustomEvent("perspective-tab", { detail: tab }));
     if (sc)
       requestAnimationFrame(() => {
         readColors();
@@ -714,6 +714,7 @@
   }
   $("tabCheck").onclick = () => setTab("check");
   $("tabScene").onclick = () => setTab("scene");
+  $("tabWhole").onclick = () => setTab("whole");
   new ResizeObserver(() => {
     if (S.tab !== "scene") return;
     if (resize()) {
@@ -727,6 +728,6 @@
 
   readColors();
   rebuild(!1);
-  setTab(location.hash === "#scene" ? "scene" : S.tab === "scene" ? "scene" : "check");
+  setTab(location.hash === "#scene" ? "scene" : location.hash === "#whole" ? "whole" : S.tab === "scene" || S.tab === "whole" ? S.tab : "check");
   window.perspectiveScene = { state: S, get frame() { return F; }, get view() { return view; }, generate, setTab };
 })();

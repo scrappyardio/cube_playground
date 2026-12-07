@@ -56,7 +56,7 @@ h1 { font-size: 19px; line-height: 1.1; margin: 0; font-weight: 700; letter-spac
 .grp { display: flex; gap: 3px; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 3px; align-items: center }
 .grp button, .file { border: 0; background: none; border-radius: 6px; padding: 5px 9px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink) }
 .grp button:hover:not(:disabled), .file:hover { background: color-mix(in srgb, var(--ink) 7%, transparent) }
-.grp button[aria-pressed="true"] { background: var(--ink); color: var(--paper) }
+.grp button[aria-pressed="true"], .grp button[aria-pressed="true"]:hover { background: var(--ink); color: var(--paper) }
 .grp button:disabled { opacity: .35; cursor: default }
 .grp svg { width: 17px; height: 17px; flex: none }
 .grp .icon { padding: 5px 7px }
@@ -113,7 +113,7 @@ h1 { font-size: 19px; line-height: 1.1; margin: 0; font-weight: 700; letter-spac
 
 /* ---------- тренажёр: сцена ---------- */
 .tabs button { font-weight: 600 }
-body[data-tab="scene"] .check-only, body[data-tab="scene"] #help { display: none !important }
+body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab="whole"] .check-only, body[data-tab="whole"] #help { display: none !important }
 .scenework { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px }
 #scCv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; cursor: grab }
 #scCv.drag { cursor: grabbing }
@@ -145,6 +145,35 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help { display: none
 @media (max-width: 900px) {
   .scenework { grid-template-columns: minmax(0, 1fr) }
   #sceneTab .stage { flex: none; height: 62vh; min-height: 340px }
+}
+
+/* ---------- рисунок целиком ---------- */
+#whCv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; cursor: grab }
+#whCv.drag { cursor: grabbing }
+#whCv.moveref { cursor: move }
+.whslot { display: inline-flex; align-items: center; gap: 2px }
+.whslot .x { padding: 5px 6px; color: var(--muted) }
+.whgo { font-weight: 600 }
+.whgo[aria-pressed="true"] { background: var(--ink); color: var(--paper) }
+.whalpha { width: 90px; accent-color: var(--ink) }
+.whempty { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; pointer-events: none }
+.whempty > div { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 20px; max-width: 460px; pointer-events: auto }
+.whempty h3 { margin: 0 0 6px; font-size: 16px }
+.whempty ol { margin: 0; padding-left: 20px; color: var(--muted); font-size: 13.5px; display: grid; gap: 4px }
+.whempty .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px }
+.whempty .row button, .whempty .row label { font-size: 13px }
+.whthumb { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px }
+.whscore { display: flex; align-items: baseline; gap: 12px }
+.whscore b { font: 700 34px var(--mono); line-height: 1 }
+.whscore span { font-size: 15px; font-weight: 600 }
+.whstats { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 13px; color: var(--muted) }
+.whstats i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 7px; vertical-align: -1px }
+.whvps li .nm { cursor: default }
+.whboxes .issue { cursor: pointer }
+.whissues .issue[data-lines] { cursor: pointer }
+.whkbd { line-height: 2; font-size: 12.5px; color: var(--muted) }
+@media (max-width: 900px) {
+  #wholeTab .stage { flex: none; height: 62vh; min-height: 340px }
 }
 
 /* ---------- образец для срисовки ---------- */
@@ -264,6 +293,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help { display: none
     <div class="seg tabs" role="tablist" aria-label="Раздел">
       <button id="tabCheck" role="tab" aria-pressed="true" aria-selected="true" title="Нарисовать куб и проверить его">Проверка</button>
       <button id="tabScene" role="tab" aria-pressed="false" aria-selected="false" title="Тренажёр: сцена из предметов с линиями к горизонту">Сцена</button>
+      <button id="tabWhole" role="tab" aria-pressed="false" aria-selected="false" title="Проверить готовый рисунок целиком: вставь референс и свой рисунок из буфера обмена">Рисунок целиком</button>
     </div>
     <div class="seg check-only" role="group" aria-label="Задание">
       <button id="mFree" aria-pressed="true">Свободный рисунок</button>
@@ -449,6 +479,71 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help { display: none
         </ul>
         <p class="small">«Свободная камера» (<kbd>C</kbd>): тащи сцену — камера облетает её и поднимается или опускается, глядя на середину. Камера наклоняется, и вертикали тоже сходятся — в третью точку. Shift или правая кнопка — сдвиг листа.</p>
         <p class="small">Щёлкни по предмету — останутся только его линии. Щелчок по пустому месту — снова все. Колесо — масштаб, перетаскивание — сдвиг.</p>
+      </section>
+    </aside>
+  </main>
+  <main class="scenework" id="wholeTab" hidden>
+    <section class="stagewrap">
+      <div class="toolbar" role="toolbar" aria-label="Рисунок целиком">
+        <div class="grp" role="group" aria-label="Куда вставить картинку из буфера">
+          <span class="whslot"><button id="whSlotRef" class="whgo" aria-pressed="true" title="Следующая картинка (⌘V) станет референсом">1. Референс</button><button id="whClrRef" class="x icon" title="Убрать референс" aria-label="Убрать референс" hidden>×</button></span>
+          <span class="whslot"><button id="whSlotDrw" class="whgo" aria-pressed="false" title="Следующая картинка (⌘V) станет твоим рисунком — его я проверю">2. Мой рисунок</button><button id="whClrDrw" class="x icon" title="Убрать рисунок" aria-label="Убрать рисунок" hidden>×</button></span>
+        </div>
+        <div class="grp">
+          <button id="whPaste" title="Вставить картинку из буфера обмена в выбранное место (⌘V)"><svg viewBox="0 0 20 20"><rect x="4.5" y="3.5" width="11" height="14" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 3.5v-1h5v1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span>Вставить</span></button>
+          <label class="file" title="Выбрать картинку на диске"><svg viewBox="0 0 20 20"><path d="M3.5 6.5v9h13v-9h-6l-1.5-2h-5.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>Файл…</span><input type="file" id="whFile" accept="image/*" hidden></label>
+        </div>
+        <div class="grp" role="group" aria-label="Как показать референс">
+          <button data-wv="side" title="Референс слева, рисунок справа">Рядом</button>
+          <button data-wv="over" title="Референс полупрозрачно под рисунком. Shift + перетаскивание двигает референс, Shift + колесо — масштаб">Поверх</button>
+          <button data-wv="drw" title="Только мой рисунок">Без референса</button>
+          <input id="whAlpha" class="whalpha" type="range" min="0.1" max="1" step="0.05" aria-label="Прозрачность референса" title="Насколько виден референс" hidden>
+          <button id="whAlign" title="Вернуть референс на место (под рисунок целиком)" hidden>Совместить</button>
+        </div>
+      </div>
+      <div class="stage" id="whStage">
+        <canvas id="whCv" aria-label="Рисунок с точками схода и горизонтом"></canvas>
+        <div class="badge" id="whBadge" hidden></div>
+        <div class="whempty" id="whEmpty">
+          <div>
+            <h3>Проверка рисунка целиком</h3>
+            <ol>
+              <li>Скопируй референс — фото или картинку, с которой рисуешь (<kbd>⌃⇧⌘4</kbd> на Mac снимает область экрана в буфер) — и нажми <kbd>⌘V</kbd>. Можно пропустить.</li>
+              <li>Скопируй свой рисунок и снова нажми <kbd>⌘V</kbd>.</li>
+              <li>Я найду точки схода и горизонт и покажу линии, которые сходятся не туда.</li>
+            </ol>
+            <div class="row"><button class="ghost" id="whSkip">Без референса — сразу рисунок</button><button class="ghost" id="whDemo">Пример</button></div>
+          </div>
+        </div>
+        <div class="drop" id="whDrop" hidden><span>Отпусти картинку</span></div>
+        <div class="zoom">
+          <button id="whFit" title="Показать всё (F)">Всё</button>
+          <button id="whFitVP" title="Показать все точки схода (V)">Точки схода</button>
+        </div>
+      </div>
+      <div class="layers" role="group" aria-label="Что показать">
+        <button id="whLVp" class="chip" aria-pressed="true">Линии к точкам схода <kbd>T</kbd></button>
+        <button id="whLHor" class="chip" aria-pressed="true">Горизонт <kbd>H</kbd></button>
+        <button id="whLLines" class="chip" aria-pressed="true">Распознанные линии <kbd>L</kbd></button>
+        <button id="whLFix" class="chip answer" aria-pressed="true">Как надо <kbd>Space</kbd></button>
+        <button id="whLBoxes" class="chip" aria-pressed="false">Коробки <kbd>B</kbd></button>
+        <span class="status" id="whStatus"></span>
+      </div>
+    </section>
+    <aside class="report scpanel" id="whReport">
+      <section class="card" id="whSum"></section>
+      <section class="card" id="whIssuesCard" hidden><h2>Что поправить</h2><ul class="issues whissues" id="whIssues"></ul></section>
+      <section class="card" id="whVpCard" hidden><h2>Точки схода</h2><ul class="olist whvps" id="whVps"></ul><p class="small">Наведи на точку в списке — останутся только её линии.</p></section>
+      <section class="card" id="whBoxCard" hidden><h2>Коробки по отдельности</h2><ul class="issues whboxes" id="whBoxes"></ul><p class="small">Каждая узнанная коробка разобрана как во вкладке «Проверка», со своей камерой. Щелчок — показать её.</p></section>
+      <section class="card">
+        <h2>Как это работает</h2>
+        <ul class="tips">
+          <li>Рисунок делится на предметы — линии, которые касаются друг друга. У каждого предмета ищутся группы линий, сходящихся в одну <b>точку схода</b>; одинаковые точки разных предметов объединяются.</li>
+          <li><b>Горизонт</b> — уровень глаз: на нём лежат точки схода всех горизонтальных линий, как бы ни были повёрнуты предметы. Он перпендикулярен вертикалям (или линии к третьей точке схода).</li>
+          <li><b>Красная линия</b> почти идёт в точку схода своего направления, но мимо; зелёный пунктир — как она должна идти от угла. <b>Оранжевая</b> — чуть мимо. <b>Серая</b> — направление, с которым сравнить нечего.</li>
+          <li>Референс только для сравнения глазами: проверяется твой рисунок сам по себе.</li>
+        </ul>
+        <p class="whkbd"><kbd>⌘V</kbd> вставить · <kbd>F</kbd> всё · <kbd>V</kbd> точки схода · колесо — масштаб · перетаскивание — сдвиг</p>
       </section>
     </aside>
   </main>
@@ -3046,10 +3141,552 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help { display: none
   function ne(t, e, n) {
     return ke(te(t, e), n);
   }
-  self.__internals = { diag: Kt, buildGraph: Dt, cutCandidates, analyzeSegs, parseQuality, analyze: te, segment: Ft, mergeLines: Tt, fit: H, fitConstrained: Zt };
+  // ---------- Проверка рисунка целиком ----------
+  // Любые прямые: находим общие точки схода (перебор пар линий и уточнение), горизонт и третью точку,
+  // отмечаем линии, которые почти идут в точку схода, но мимо, и точки схода не на горизонте.
+  // Отдельно — коробки, которые узнаёт обычный разбор. Координаты — пиксели картинки.
+  function eig3min(A) {
+    // собственный вектор симметричной 3×3 при наименьшем собственном числе (метод Якоби)
+    let a = A.map((r) => r.slice()),
+      V = [
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+      ];
+    for (let sweep = 0; sweep < 30; sweep++) {
+      let off = Math.abs(a[0][1]) + Math.abs(a[0][2]) + Math.abs(a[1][2]);
+      if (off < 1e-14) break;
+      for (let [p, q] of [
+        [0, 1],
+        [0, 2],
+        [1, 2],
+      ]) {
+        if (Math.abs(a[p][q]) < 1e-18) continue;
+        let th = (a[q][q] - a[p][p]) / (2 * a[p][q]),
+          t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)),
+          c = 1 / Math.sqrt(t * t + 1),
+          s = t * c;
+        for (let k = 0; k < 3; k++) {
+          let akp = a[k][p],
+            akq = a[k][q];
+          (a[k][p] = c * akp - s * akq), (a[k][q] = s * akp + c * akq);
+        }
+        for (let k = 0; k < 3; k++) {
+          let apk = a[p][k],
+            aqk = a[q][k];
+          (a[p][k] = c * apk - s * aqk), (a[q][k] = s * apk + c * aqk);
+        }
+        for (let k = 0; k < 3; k++) {
+          let vkp = V[k][p],
+            vkq = V[k][q];
+          (V[k][p] = c * vkp - s * vkq), (V[k][q] = s * vkp + c * vkq);
+        }
+      }
+    }
+    let i = [0, 1, 2].sort((x, y) => a[x][x] - a[y][y])[0];
+    return [V[0][i], V[1][i], V[2][i]];
+  }
+  function analyzeWhole(strokes, opt = {}) {
+    let t0 = zt(),
+      m = [],
+      curves = 0;
+    strokes.forEach((s, u) => {
+      if (!s.pts || s.pts.length < 2) return;
+      let y = Ft(s.pts);
+      if (y.curve) {
+        curves++;
+        return;
+      }
+      y.segs.forEach((S) => m.push({ ...S, stroke: u, hidden: !!s.hidden }));
+    });
+    // склейка кусков: допуск от размера одного предмета, а не всего рисунка (иначе сливаются соседние параллельные рёбра)
+    let bb0 = N(m.length ? m.flatMap((q) => [q.line.a, q.line.b]) : [[0, 0]]),
+      raw = m.length ? Tt(m, { tolPerp: Math.max(3, 0.004 * bb0.diag) }) : [],
+      bb = N(raw.length ? raw.flatMap((l) => [l.a, l.b]) : [[0, 0]]),
+      diag = bb.diag || 1,
+      c0 = bb.c,
+      sc = diag / 2,
+      eIn = Math.max(2.5, 0.003 * diag),
+      minLen = Math.max(12, 0.02 * diag),
+      res = { lines: [], vps: [], horizon: null, issues: [], boxes: [], curves, size: diag, center: c0, nRaw: raw.length };
+    if (raw.length < 3) return (res.error = "few-lines"), (res.ms = zt() - t0), res;
+    let L = raw.map((l, i) => {
+      let p = [(l.a[0] - c0[0]) / sc, (l.a[1] - c0[1]) / sc],
+        q = [(l.b[0] - c0[0]) / sc, (l.b[1] - c0[1]) / sc],
+        h = [p[1] - q[1], q[0] - p[0], p[0] * q[1] - p[1] * q[0]],
+        n = Math.hypot(h[0], h[1]) || 1,
+        // допуск: конец линии может уйти на eIn от прямой на точку схода, плюс 1° на неточность руки
+        sT = Math.min(Math.sin((9 * Math.PI) / 180), eIn / Math.max(l.len / 2, 1) + Math.sin((0.7 * Math.PI) / 180)),
+        tau = (Math.asin(sT) * 180) / Math.PI;
+      return {
+        id: i,
+        a: l.a,
+        b: l.b,
+        len: l.len,
+        d: l.d,
+        hidden: !!l.hidden,
+        h: h.map((x) => x / n),
+        mid: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2],
+        hl: l.len / sc / 2,
+        tau,
+        sTau: sT,
+        use: l.len >= minLen,
+      };
+    });
+    // синус угла между линией и направлением от её середины на точку схода v (однородные координаты)
+    // точка схода лежит за концом линии: точка на самой линии или у её конца — это угол, где линии встречаются
+    let sinTo = (l, v) => {
+        let q = Math.hypot(v[0] - v[2] * l.mid[0], v[1] - v[2] * l.mid[1]);
+        if (q < 1.5 * Math.abs(v[2]) * l.hl) return 1;
+        return Math.min(1, Math.abs(l.h[0] * v[0] + l.h[1] * v[1] + l.h[2] * v[2]) / Math.max(q, 1e-12));
+      },
+      // одна и та же прямая, нарисованная кусками, — не повод для точки схода
+      collinear = (x, y) =>
+        F(x.d, y.d) < 3 &&
+        Math.abs(x.h[0] * y.mid[0] + x.h[1] * y.mid[1] + x.h[2]) * sc < 3 * eIn &&
+        Math.abs(y.h[0] * x.mid[0] + y.h[1] * x.mid[1] + y.h[2]) * sc < 3 * eIn,
+      distinct = (ids) => {
+        let reps = [];
+        for (let i of ids) reps.some((j) => collinear(L[i], L[j])) || reps.push(i);
+        return reps.length;
+      },
+      inliersOf = (v, pool) => pool.filter((i) => sinTo(L[i], v) <= L[i].sTau),
+      refine = (ids) => {
+        let A = [
+          [0, 0, 0],
+          [0, 0, 0],
+          [0, 0, 0],
+        ];
+        for (let i of ids) {
+          let h = L[i].h,
+            w = L[i].len;
+          for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) A[r][c] += w * h[r] * h[c];
+        }
+        return eig3min(A);
+      },
+      used = L.filter((l) => l.use).map((l) => l.id),
+      // предметы: линии, которые касаются друг друга концами или упираются в середину
+      comp = L.map((l) => l.id),
+      root = (i) => (comp[i] === i ? i : (comp[i] = root(comp[i]))),
+      tolC = Math.max(6, 0.015 * diag),
+      dSeg = (p, l) => {
+        let v = [l.b[0] - l.a[0], l.b[1] - l.a[1]],
+          t = Math.max(0, Math.min(1, ((p[0] - l.a[0]) * v[0] + (p[1] - l.a[1]) * v[1]) / (v[0] * v[0] + v[1] * v[1] || 1)));
+        return Math.hypot(p[0] - l.a[0] - t * v[0], p[1] - l.a[1] - t * v[1]);
+      };
+    for (let x of used)
+      for (let y of used)
+        x < y && Math.min(dSeg(L[x].a, L[y]), dSeg(L[x].b, L[y]), dSeg(L[y].a, L[x]), dSeg(L[y].b, L[x])) < tolC && (comp[root(x)] = root(y));
+    let compOf = L.map((l) => root(l.id)),
+      // жадный поиск точек схода в наборе линий
+      detect = (pool) => {
+        let out = [];
+        for (let round = 0; round < 10 && pool.length >= 3; round++) {
+          let cand = pool.slice().sort((x, y) => L[y].len - L[x].len).slice(0, 60),
+            best = null;
+          for (let x = 0; x < cand.length; x++)
+            for (let y = x + 1; y < cand.length; y++) {
+              let A = L[cand[x]],
+                B = L[cand[y]];
+              if (collinear(A, B)) continue;
+              let v = U(A.h, B.h),
+                nv = Math.hypot(...v);
+              if (nv < 1e-12) continue;
+              v = v.map((z) => z / nv);
+              let sc2 = 0,
+                ins = [];
+              for (let i of pool) {
+                let s = sinTo(L[i], v) / L[i].sTau;
+                s <= 1 && ((sc2 += L[i].len * (1 - s * s)), ins.push(i));
+              }
+              if (ins.length < 3 || (best && sc2 <= best.sc)) continue;
+              best = { sc: sc2, v, ins };
+            }
+          if (!best) break;
+          let v = best.v,
+            ins = best.ins;
+          for (let it = 0; it < 4; it++) {
+            let v2 = refine(ins),
+              ins2 = inliersOf(v2, pool);
+            if (ins2.length < 3) break;
+            (v = v2), (ins = ins2);
+          }
+          if (distinct(ins) < 3) {
+            // три куска одной прямой — точку схода не определяют; убираем лучший кандидат из перебора
+            pool = pool.filter((i) => i !== ins[0]);
+            continue;
+          }
+          out.push({ v, ids: ins }), (pool = pool.filter((i) => !ins.includes(i)));
+        }
+        return out;
+      },
+      vps = [];
+    // точка схода «внизу или вверху»: направление на неё от середины рисунка ближе 30° к вертикали
+    // вертикальная группа: сами линии почти вертикальны (точка схода «вглубь» над рисунком — не вертикаль)
+    let isVertIds = (ids) => {
+        let w = 0,
+          c = 0;
+        for (let i of ids) (w += L[i].len), (c += L[i].len * Math.abs(L[i].d[1]));
+        return c / (w || 1) > Math.cos((20 * Math.PI) / 180);
+      },
+      comps = new Map();
+    for (let i of used) comps.has(compOf[i]) ? comps.get(compOf[i]).push(i) : comps.set(compOf[i], [i]);
+    for (let ids of comps.values()) ids.length >= 3 && vps.push(...detect(ids));
+    // общие точки у разных предметов: объединяем, если все линии обоих сходятся в одну
+    for (let merged = !0; merged; ) {
+      merged = !1;
+      let best = null;
+      for (let x = 0; x < vps.length; x++)
+        for (let y = x + 1; y < vps.length; y++) {
+          let ids = [...vps[x].ids, ...vps[y].ids],
+            v = refine(ids),
+            rs = ids.map((i) => sinTo(L[i], v) / L[i].sTau),
+            worst = Math.max(...rs),
+            mean = rs.reduce((g, r) => g + r * r, 0) / rs.length;
+          // вертикали разных предметов почти параллельны — их объединяем мягче
+          (isVertIds(vps[x].ids) && isVertIds(vps[y].ids) ? worst <= 1.2 : worst <= 1 && mean <= 0.3) && (!best || worst < best.worst) && (best = { x, y, v, ids, worst });
+        }
+      best && ((vps[best.x] = { v: best.v, ids: best.ids }), vps.splice(best.y, 1), (merged = !0));
+    }
+    // линии без своей точки (одиночки, мелкие предметы) — к любой подходящей
+    let has = new Set(vps.flatMap((P) => P.ids)),
+      rest = used.filter((i) => !has.has(i));
+    vps.push(...detect(rest));
+    vps.forEach((P) => (P.comps = new Set(P.ids.map((i) => compOf[i]))));
+    // Точка схода для линии: сначала свои — в них сходятся ещё хотя бы две линии того же предмета.
+    // Чужая точка подходит, только если ни одно направление своего предмета не близко (≤10°):
+    // иначе кривое ребро коробки «пряталось» в случайно подходящей точке соседней коробки.
+    let pick = (l, list) => {
+      let own = { k: -1, r: 1 / 0, s: 1 },
+        any = { k: -1, r: 1 / 0, s: 1 };
+      list.forEach((P, k) => {
+        let s = sinTo(l, P.v),
+          r = s / l.sTau,
+          mine = P.ids.filter((i) => i !== l.id && compOf[i] === compOf[l.id]).length >= 2;
+        mine && r < own.r && (own = { k, r, s });
+        r < any.r && (any = { k, r, s });
+      });
+      return own.k >= 0 && (own.r <= 1 || own.s <= Math.sin(Math.PI / 18) || any.r > 1) ? own : any;
+    };
+    // переразложение: каждая линия — к лучшей точке; точки уточняются; слабые точки распускаются
+    for (let it = 0; it < 3 && vps.length; it++) {
+      let use = L.filter((l) => l.use),
+        groups = vps.map(() => []);
+      for (let l of use) {
+        let c = pick(l, vps);
+        c.k >= 0 && c.r <= 1 && groups[c.k].push(l.id);
+      }
+      vps = vps
+        .map((P, k) => ({ v: groups[k].length >= 3 ? refine(groups[k]) : P.v, ids: groups[k], comps: new Set(groups[k].map((i) => compOf[i])) }))
+        .filter((P) => P.ids.length >= 3 && distinct(P.ids) >= 3);
+    }
+    // в пиксели: конечная точка или направление (бесконечно далёкая точка)
+    let far = 60 * diag;
+    res.vps = vps.map((P, k) => {
+      let [x, y, w] = P.v,
+        X = x * sc + c0[0] * w,
+        Y = y * sc + c0[1] * w,
+        fin = Math.abs(w) > 1e-12 && Math.hypot(X / w - c0[0], Y / w - c0[1]) < far,
+        pt = fin ? [X / w, Y / w] : null,
+        dir = fin ? null : bt([x, y]),
+        len = P.ids.reduce((g, i) => g + L[i].len, 0);
+      return { k, pt, dir, hv: P.v, n: P.ids.length, len, ids: P.ids.slice(), kind: "other" };
+    });
+    // отнесение всех линий к точкам схода: r — отклонение в долях допуска
+    let lines = L.map((l) => {
+      let c = pick(l, vps),
+        best = c.k,
+        bs = c.r,
+        bang = (Math.asin(c.s) * 180) / Math.PI;
+      return { id: l.id, a: l.a, b: l.b, len: l.len, hidden: l.hidden, vp: best, ang: bang, r: bs, tau: l.tau, state: !l.use ? "short" : best >= 0 && bs <= 1 ? "ok" : "free" };
+    });
+    // направление «вниз» для горизонта: на третью точку схода, если вертикали сходятся
+    let downOf = (P) => (P.pt ? bt([P.pt[0] - c0[0], P.pt[1] - c0[1]]) : bt(P.dir)),
+      vert = null;
+    res.vps.forEach((P) => isVertIds(P.ids) && (!vert || P.len > vert.len) && (vert = P));
+    vert && (vert.kind = "vert");
+    res.vps.forEach((P) => P !== vert && isVertIds(P.ids) && (P.kind = "vert2"));
+    let nDown = vert ? downOf(vert) : [0, 1];
+    nDown[1] < 0 && (nDown = [-nDown[0], -nDown[1]]);
+    let u = [-nDown[1], nDown[0]],
+      fams = res.vps.filter((P) => P !== vert && P.kind !== "vert2"),
+      // лучшая точка схода семейства на горизонте высоты h (в долях sc от середины): {cost, max, v}
+      onHorizon = (P, h) => {
+        let ids = P.ids,
+          W2 = ids.reduce((g, i) => g + L[i].len, 0),
+          ev = (v) => {
+            let c = 0,
+              mx = 0;
+            for (let i of ids) {
+              let r = sinTo(L[i], v) / L[i].sTau;
+              (c += L[i].len * r * r), r > mx && (mx = r);
+            }
+            return { cost: c / W2, max: mx, v };
+          },
+          pt = (th) => (Math.abs(th) >= Math.PI / 2 - 1e-9 ? [u[0], u[1], 0] : [nDown[0] * h + u[0] * Math.tan(th), nDown[1] * h + u[1] * Math.tan(th), 1]),
+          best = ev([u[0], u[1], 0]),
+          bi = -1;
+        for (let k = 0; k <= 180; k++) {
+          let th = ((k - 90) / 90) * (Math.PI / 2) * 0.999,
+            e = ev(pt(th));
+          e.cost < best.cost && ((best = e), (bi = k));
+        }
+        if (bi >= 0) {
+          let lo = ((bi - 91) / 90) * (Math.PI / 2) * 0.999,
+            hi = ((bi - 89) / 90) * (Math.PI / 2) * 0.999;
+          for (let k = 0; k < 24; k++) {
+            let m1 = lo + (hi - lo) / 3,
+              m2 = hi - (hi - lo) / 3;
+            ev(pt(m1)).cost < ev(pt(m2)).cost ? (hi = m2) : (lo = m1);
+          }
+          let e = ev(pt((lo + hi) / 2));
+          e.cost < best.cost && (best = e);
+        }
+        return best;
+      },
+      fits = (e) => e.max <= 1.5 && e.cost <= 0.35;
+    if (fams.length) {
+      // высота горизонта: при которой на нём умещается больше всего линий (по длине)
+      let hs = [];
+      for (let k = -60; k <= 60; k++) hs.push(k * 0.1);
+      fams.forEach((P) => P.pt && hs.push(((P.pt[0] - c0[0]) * nDown[0] + (P.pt[1] - c0[1]) * nDown[1]) / sc));
+      let bestH = null;
+      for (let h of hs) {
+        let es = fams.map((P) => onHorizon(P, h)),
+          good = es.reduce((g, e, i) => g + (fits(e) ? fams[i].len : 0), 0),
+          cost = es.reduce((g, e, i) => g + Math.min(e.cost, 9) * fams[i].len, 0);
+        (!bestH || good > bestH.good + 1e-6 || (Math.abs(good - bestH.good) < 1e-6 && cost < bestH.cost)) && (bestH = { h, es, good, cost });
+      }
+      // уточнение высоты рядом с лучшей
+      for (let step of [0.03, 0.01, 0.003])
+        for (let d of [-2, -1, 1, 2]) {
+          let h = bestH.h + d * step,
+            es = fams.map((P) => onHorizon(P, h)),
+            good = es.reduce((g, e, i) => g + (fits(e) ? fams[i].len : 0), 0),
+            cost = es.reduce((g, e, i) => g + Math.min(e.cost, 9) * fams[i].len, 0);
+          (good > bestH.good + 1e-6 || (Math.abs(good - bestH.good) < 1e-6 && cost < bestH.cost)) && (bestH = { h, es, good, cost });
+        }
+      let h0 = bestH.h * sc;
+      res.horizon = { n: nDown, h: h0, hn: bestH.h, p: [c0[0] + nDown[0] * h0, c0[1] + nDown[1] * h0], dir: u, defined: fams.some((P) => P.pt) };
+      fams.forEach((P, i) => {
+        let e = bestH.es[i],
+          lev = P.pt ? (P.pt[0] - c0[0]) * nDown[0] + (P.pt[1] - c0[1]) * nDown[1] : null;
+        P.kind = P.pt ? "hor" : Math.abs(P.dir[0] * nDown[0] + P.dir[1] * nDown[1]) < Math.sin((4 * Math.PI) / 180) ? "front" : "incl";
+        P.onH = fits(e);
+        P.off = lev === null ? 0 : lev - h0;
+        if (fits(e)) return;
+        P.kind = "off";
+        res.issues.push({
+          sev: e.max > 2.2 ? 2 : 1,
+          kind: "offhor",
+          title: `Точка схода ${P.k + 1} ${P.off < 0 ? "выше" : "ниже"} горизонта`,
+          text:
+            (fams.length === 2 ? "Две точки схода горизонтальных линий должны лежать на одном горизонте, перпендикулярном вертикалям. " : "Горизонтальные линии любых предметов, как бы они ни были повёрнуты, сходятся на одном горизонте — на уровне глаз. ") +
+            "Если это не наклонные линии (крыша, лестница, дорога в гору), поправь их наклон.",
+          vps: [P.k],
+          lines: P.ids,
+        });
+      });
+      // третья точка схода и горизонт должны быть по разные стороны от середины рисунка
+      if (vert && vert.pt) {
+        let vl = (vert.pt[0] - c0[0]) * nDown[0] + (vert.pt[1] - c0[1]) * nDown[1],
+          dist = Math.hypot(vert.pt[0] - c0[0], vert.pt[1] - c0[1]);
+        dist < 12 * diag &&
+          h0 > 0.35 * diag &&
+          vl > 0 &&
+          res.issues.push({
+            sev: 2,
+            kind: "vert3",
+            title: "Вертикали сходятся не в ту сторону",
+            text: "Горизонт ниже рисунка — значит, мы смотрим снизу вверх, и вертикали должны сходиться вверх, а не вниз.",
+            vps: [vert.k],
+          });
+      }
+    }
+    // Второй проход: у предмета в направлении часто всего три ребра, а если одно кривое — два.
+    // Двух линий мало для точки схода, но если они сходятся на уже найденном горизонте, это направление:
+    // по нему проверяются остальные линии предмета.
+    if (res.horizon && res.horizon.defined) {
+      let hn = res.horizon.hn,
+        toPx = (v) => {
+          let [x, y, w] = v,
+            X = x * sc + c0[0] * w,
+            Y = y * sc + c0[1] * w,
+            fin = Math.abs(w) > 1e-12 && Math.hypot(X / w - c0[0], Y / w - c0[1]) < far;
+          return { pt: fin ? [X / w, Y / w] : null, dir: fin ? null : bt([x, y]) };
+        };
+      for (let round = 0; round < 8; round++) {
+        let free = lines.filter((l) => l.state === "free" && !isVertIds([l.id])),
+          best = null;
+        for (let x = 0; x < free.length; x++)
+          for (let y = x + 1; y < free.length; y++) {
+            let A = L[free[x].id],
+              B = L[free[y].id];
+            if (compOf[A.id] !== compOf[B.id] || collinear(A, B) || F(A.d, B.d) > 30) continue;
+            let e = onHorizon({ ids: [A.id, B.id] }, hn);
+            if (e.max > 1) continue;
+            let ids = free.filter((l) => compOf[l.id] === compOf[A.id] && sinTo(L[l.id], e.v) <= L[l.id].sTau).map((l) => l.id);
+            if (distinct(ids) < 2) continue;
+            let len = ids.reduce((g, i) => g + L[i].len, 0);
+            (!best || len > best.len) && (best = { v: e.v, ids, len });
+          }
+        if (!best) break;
+        let k = vps.length,
+          px = toPx(best.v);
+        vps.push({ v: best.v, ids: best.ids, comps: new Set(best.ids.map((i) => compOf[i])) });
+        res.vps.push({ k, ...px, hv: best.v, n: best.ids.length, len: best.len, ids: best.ids.slice(), kind: "hor", onH: !0, pair: !0 });
+        for (let i of best.ids) Object.assign(lines[i], { state: "ok", vp: k, ang: (Math.asin(sinTo(L[i], best.v)) * 180) / Math.PI, r: sinTo(L[i], best.v) / L[i].sTau });
+      }
+      // свободные линии — ещё раз к точкам, теперь и к найденным по горизонту
+      for (let l of lines) {
+        if (l.state !== "free") continue;
+        let c = pick(L[l.id], vps);
+        Object.assign(l, { vp: c.k, r: c.r, ang: (Math.asin(c.s) * 180) / Math.PI });
+        c.k >= 0 && c.r <= 1 && (l.state = "ok");
+      }
+    }
+    // Один глаз — один «объектив»: у коробки две горизонтальные точки схода на горизонте, и для прямого угла
+    // между её сторонами (t1 − p)(t2 − p) = −F, где p — точка взгляда на горизонте, F одно на весь рисунок.
+    // Коробка с точками схода намного ближе или дальше друг от друга, чем у остальных, нарисована «другой камерой».
+    if (res.horizon && res.horizon.defined) {
+      let u2 = res.horizon.dir,
+        tOf = (P) => (P.pt[0] - c0[0]) * u2[0] + (P.pt[1] - c0[1]) * u2[1],
+        pairs = [];
+      let byComp = new Map();
+      res.vps.forEach((P) => {
+        if (!P.pt || P.kind !== "hor" || Math.hypot(P.pt[0] - c0[0], P.pt[1] - c0[1]) > 8 * diag) return;
+        let cnt = new Map();
+        for (let i of P.ids) cnt.set(compOf[i], (cnt.get(compOf[i]) || 0) + 1);
+        for (let [c, n] of cnt) n >= 2 && (byComp.has(c) ? byComp.get(c).push(P) : byComp.set(c, [P]));
+      });
+      for (let [c, Ps] of byComp) Ps.length === 2 && pairs.push({ c, P: Ps, t: Ps.map(tOf).sort((a, b) => a - b) });
+      if (pairs.length >= 3) {
+        let lo = Math.max(...pairs.map((q) => q.t[0])),
+          hi = Math.min(...pairs.map((q) => q.t[1])),
+          best = null;
+        // p — между точками каждой пары; выбираем, где F у пар ближе всего друг к другу (с лёгкой тягой к середине)
+        for (let k = 0; k <= 200 && lo < hi; k++) {
+          let p = lo + ((hi - lo) * (k + 0.5)) / 201,
+            lf = pairs.map((q) => Math.log((p - q.t[0]) * (q.t[1] - p))),
+            m = lf.slice().sort((a, b) => a - b)[lf.length >> 1],
+            dev = lf.reduce((g, x) => g + Math.min(Math.abs(x - m), 1.5), 0) + 0.3 * Math.abs(p) / diag;
+          (!best || dev < best.dev) && (best = { dev, p, m, lf });
+        }
+        best &&
+          pairs.forEach((q, i) => {
+            let ratio = Math.exp((best.lf[i] - best.m) / 2);
+            if (ratio > 0.55 && ratio < 1.8) return;
+            res.issues.push({
+              // заметка, а не ошибка: вывод косвенный (точка взгляда на горизонте оценивается по самим коробкам)
+              sev: 1,
+              kind: "lens",
+              title: ratio < 1 ? "У предмета слишком сильная перспектива" : "У предмета слишком слабая перспектива",
+              text:
+                (ratio < 1 ? "Его точки схода намного ближе друг к другу" : "Его точки схода намного дальше друг от друга") +
+                ", чем у остальных предметов, — как будто его рисовали с другого расстояния. У всех предметов, которые видит один глаз, перспектива одинаково сильная: проверь, как быстро сходятся его рёбра.",
+              vps: q.P.map((P) => P.k),
+              lines: q.P.flatMap((P) => P.ids.filter((j) => compOf[j] === q.c)),
+            });
+          });
+      }
+    }
+    // линии мимо точки схода
+    let ends = L.filter((l) => l.use).flatMap((l) => [
+        { p: l.a, i: l.id },
+        { p: l.b, i: l.id },
+      ]),
+      nearEnd = (p, id) => Math.min(1e9, ...ends.filter((e) => e.i !== id).map((e) => T(e.p, p)));
+    for (let l of lines) {
+      if (l.state !== "free" || l.vp < 0) continue;
+      let P = res.vps[l.vp];
+      if (l.ang > 10) continue;
+      l.state = l.r > 1.6 ? "err" : "warn";
+      // поворачиваем вокруг конца, который держится за остальной рисунок (угол)
+      let [piv, oth] = nearEnd(l.a, l.id) <= nearEnd(l.b, l.id) ? [l.a, l.b] : [l.b, l.a],
+        dir = P.pt ? bt([P.pt[0] - piv[0], P.pt[1] - piv[1]]) : P.dir;
+      (oth[0] - piv[0]) * dir[0] + (oth[1] - piv[1]) * dir[1] < 0 && (dir = [-dir[0], -dir[1]]);
+      l.fix = { p: piv, q: [piv[0] + dir[0] * l.len, piv[1] + dir[1] * l.len] };
+    }
+    let errs = lines.filter((l) => l.state === "err"),
+      warns = lines.filter((l) => l.state === "warn");
+    errs.length &&
+      res.issues.unshift({
+        sev: 2,
+        kind: "miss",
+        title: errs.length === 1 ? "Одна линия не сходится в точку схода" : `${errs.length} ${plural(errs.length, "линия", "линии", "линий")} не сходятся в точки схода`,
+        text: "Красные линии почти идут в точку схода своего направления, но проходят мимо. Пунктир показывает, как линия должна идти от угла, за который она держится.",
+        lines: errs.map((l) => l.id),
+      });
+    warns.length &&
+      res.issues.push({
+        sev: 1,
+        kind: "near",
+        title: `${warns.length} ${plural(warns.length, "линия чуть мимо", "линии чуть мимо", "линий чуть мимо")} точки схода`,
+        text: "Оранжевые линии чуть-чуть не попадают в точку схода. Если это отдельное направление (наклонная линия, предмет повёрнут иначе) — всё в порядке; если нет — поправь.",
+        lines: warns.map((l) => l.id),
+      });
+    res.vps.length || res.issues.push({ sev: 1, kind: "novp", title: "Не нашёл точек схода", text: "Для проверки нужно хотя бы три линии одного направления. Нарисуй крупнее или убери лишнее (штриховку, текст)." });
+    res.lines = lines;
+    let useLen = lines.filter((l) => l.state !== "short").reduce((g, l) => g + l.len, 0) || 1,
+      okLen = lines.filter((l) => l.state === "ok").reduce((g, l) => g + l.len, 0),
+      errLen = errs.reduce((g, l) => g + l.len, 0),
+      warnLen = warns.reduce((g, l) => g + l.len, 0);
+    res.stats = {
+      n: lines.length,
+      ok: lines.filter((l) => l.state === "ok").length,
+      err: errs.length,
+      warn: warns.length,
+      free: lines.filter((l) => l.state === "free").length,
+      short: lines.filter((l) => l.state === "short").length,
+      okFrac: okLen / useLen,
+    };
+    // балл: доля длины линий без ошибок, минус точки схода не на горизонте и перекос
+    let pen = res.issues.reduce((g, i) => g + (i.kind === "offhor" ? (i.sev === 2 ? 10 : 4) : i.kind === "vert3" ? 12 : i.kind === "lens" ? 4 : 0), 0);
+    res.score = res.vps.length ? Math.max(0, Math.round(100 * (1 - (errLen + 0.25 * warnLen) / useLen) - pen)) : null;
+    opt.boxes !== !1 && wholeBoxes(strokes, opt, res, raw.length);
+    return (res.ms = zt() - t0), res;
+  }
+  // Коробки по отдельности — обычным разбором (если линий не слишком много).
+  function wholeBoxes(strokes, opt, res, nRaw) {
+    res.boxes = [];
+    if (nRaw > (opt.maxBoxLines || 70)) return (res.boxSkipped = !0), res;
+    try {
+      let page = { w: opt.w || 1600, h: opt.h || 1e3 },
+        v = te(strokes, { target: "box", page, center: res.center, maxRetries: 2 });
+      res.boxes = (v.boxes || [])
+        .filter((b) => b.lineIds && b.lineIds.length >= 7)
+        .map((b) => ({
+          score: b.diag && b.diag.score ? b.diag.score.total : null,
+          grade: b.diag && b.diag.score ? b.diag.score.grade : "",
+          issues: (b.diag ? b.diag.issues : []).filter((i) => i.kind !== "loose").slice(0, 4).map((i) => ({ sev: i.sev, title: i.title })),
+          segs: b.lineIds.map((i) => [v.lines[i].a, v.lines[i].b]),
+          P: b.fits && b.fits.box ? b.fits.box.P : null,
+        }));
+      let cx = (b) => b.segs.reduce((g, q) => g + q[0][0] + q[1][0], 0) / (2 * b.segs.length);
+      res.boxes.sort((a, b) => cx(a) - cx(b));
+    } catch (e) {
+      res.boxError = String(e);
+    }
+    return res;
+  }
+  function plural(n, one, few, many) {
+    let a = n % 10,
+      b = n % 100;
+    return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
+  }
+  self.__internals = { diag: Kt, buildGraph: Dt, cutCandidates, analyzeSegs, parseQuality, analyze: te, segment: Ft, mergeLines: Tt, fit: H, fitConstrained: Zt, analyzeWhole };
   self.onmessage = (t) => {
     let { id: e, strokes: n, opt: r, truth: a } = t.data;
     try {
+      if (r && r.whole) {
+        // сначала общий разбор (быстро), потом коробки по отдельности
+        let res = analyzeWhole(n, { ...r, boxes: !1 });
+        if (r.boxes === !1) return void self.postMessage({ id: e, result: res });
+        self.postMessage({ id: e, result: res, partial: !0 });
+        let t1 = zt();
+        wholeBoxes(n, r, res, res.nRaw);
+        return (res.boxMs = zt() - t1), void self.postMessage({ id: e, result: res });
+      }
       let onPartial = (v) => self.postMessage({ id: e, result: ke(v, a), partial: !0 });
       self.postMessage({ id: e, result: ne(n, { ...r, onPartial }, a) });
     } catch (o) {
@@ -3819,7 +4456,7 @@ var Vectorize = (() => {
     }
     const minLen = Math.max(2.5, 0.8 * sw); // штрих пунктира короче своей ширины на скелете
     edges = edges.filter((e) => plen(e.pts) >= minLen || (e.a >= 0 && deg.get(e.a) >= 3) || (e.b >= 0 && deg.get(e.b) >= 3));
-    if (edges.length > 700) return { error: "busy", strokes: [] };
+    if (edges.length > (opt.maxEdges || 700)) return { error: "busy", strokes: [] };
     let strokes = [];
     for (const e of edges) {
       // конец «ножки» буквы T уже лежит на пересекаемой линии — его не трогаем
@@ -3843,7 +4480,8 @@ var Vectorize = (() => {
     // давали «проверка неполная». Убираем их и короткие кусочки, которые держатся только за них.
     // Если после этого рисунка почти не остаётся (куб обрезан впритык), ничего не убираем.
     let cut = 0;
-    {
+    // для рисунка целиком (opt.keepEdge) линии за краем кадра — обычное дело: улица, комната
+    if (!opt.keepEdge) {
       const IW = W * f,
         IH = H * f,
         band = Math.max(4, 1.5 * sw * f),
@@ -7271,7 +7909,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     { passive: !1 },
   );
   window.addEventListener("keydown", (t) => {
-    if (D("journal").open || document.body.dataset.tab === "scene") return;
+    if (D("journal").open || (document.body.dataset.tab || "check") !== "check") return;
     if (t.target.tagName === "INPUT" && t.target.type !== "range" && t.target.type !== "file") return;
     let e = t.metaKey || t.ctrlKey,
       n = t.key.toLowerCase();
@@ -8246,7 +8884,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     f && importShot(f), (e.target.value = "");
   });
   document.addEventListener("paste", (e) => {
-    if (D("journal").open || document.body.dataset.tab === "scene") return;
+    if (D("journal").open || (document.body.dataset.tab || "check") !== "check") return;
     let items = [...((e.clipboardData && e.clipboardData.items) || [])],
       it = items.find((i) => i.kind === "file" && i.type.startsWith("image/"));
     if (!it) {
@@ -8995,17 +9633,17 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
   function setTab(tab) {
     S.tab = tab;
     document.body.dataset.tab = tab;
-    const sc = tab === "scene";
+    const sc = tab === "scene",
+      wh = tab === "whole";
     $("sceneTab").hidden = !sc;
-    document.querySelector("main.work").hidden = sc;
-    $("tabCheck").setAttribute("aria-pressed", !sc);
-    $("tabScene").setAttribute("aria-pressed", sc);
-    $("tabCheck").setAttribute("aria-selected", !sc);
-    $("tabScene").setAttribute("aria-selected", sc);
+    $("wholeTab").hidden = !wh;
+    document.querySelector("main.work").hidden = sc || wh;
+    for (const [id, on] of [["tabCheck", !sc && !wh], ["tabScene", sc], ["tabWhole", wh]]) $(id).setAttribute("aria-pressed", on), $(id).setAttribute("aria-selected", on);
     try {
-      history.replaceState(null, "", sc ? "#scene" : location.pathname + location.search);
+      history.replaceState(null, "", sc ? "#scene" : wh ? "#whole" : location.pathname + location.search);
     } catch {}
     save();
+    window.dispatchEvent(new CustomEvent("perspective-tab", { detail: tab }));
     if (sc)
       requestAnimationFrame(() => {
         readColors();
@@ -9017,6 +9655,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
   }
   $("tabCheck").onclick = () => setTab("check");
   $("tabScene").onclick = () => setTab("scene");
+  $("tabWhole").onclick = () => setTab("whole");
   new ResizeObserver(() => {
     if (S.tab !== "scene") return;
     if (resize()) {
@@ -9030,8 +9669,677 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
 
   readColors();
   rebuild(!1);
-  setTab(location.hash === "#scene" ? "scene" : S.tab === "scene" ? "scene" : "check");
+  setTab(location.hash === "#scene" ? "scene" : location.hash === "#whole" ? "whole" : S.tab === "scene" || S.tab === "whole" ? S.tab : "check");
   window.perspectiveScene = { state: S, get frame() { return F; }, get view() { return view; }, generate, setTab };
+})();
+</script>
+<script>// Вкладка «Рисунок целиком»: референс и свой рисунок из буфера обмена (⌘V), файлом или перетаскиванием.
+// Свой рисунок проверяется весь сразу: общие точки схода, горизонт, третья точка, линии мимо точек схода,
+// коробки по отдельности. Референс — только для сравнения глазами: рядом или полупрозрачно под рисунком.
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const KEY = "perspective-checker.whole.v1";
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
+  const kPaste = isMac ? "⌘V" : "Ctrl+V";
+  const S = {
+    slot: "ref", // куда ляжет следующая вставленная картинка
+    view: "side", // рядом / поверх / без референса
+    alpha: 0.45,
+    show: { vp: !0, hor: !0, lines: !0, fix: !0, boxes: !1 },
+    refT: { dx: 0, dy: 0, k: 1 }, // сдвиг и масштаб референса в режиме «поверх»
+  };
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) || "null");
+    if (s) Object.assign(S, s, { show: { ...S.show, ...(s.show || {}) }, refT: { ...S.refT, ...(s.refT || {}) } });
+  } catch {}
+  const save = () => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(S));
+    } catch {}
+  };
+  // картинки — отдельно: большие; если места нет, живут до перезагрузки страницы
+  const saveImg = (slot, cv) => {
+    try {
+      if (!cv) return localStorage.removeItem(KEY + "." + slot);
+      let url = slot === "drw" ? cv.toDataURL("image/png") : "";
+      if (!url || url.length > 1.6e6) url = cv.toDataURL("image/jpeg", 0.88);
+      localStorage.setItem(KEY + "." + slot, url);
+    } catch {
+      try {
+        localStorage.removeItem(KEY + "." + slot);
+      } catch {}
+    }
+  };
+
+  let ref = null, // { cv, w, h }
+    drw = null, // { cv, w, h, strokes, demo }
+    res = null,
+    pending = !1, // коробки ещё считаются
+    busy = !1,
+    jobId = 0,
+    msg = "",
+    sel = null; // подсветка: { lines: Set, vps: Set, box }
+
+  // ---------- картинки ----------
+  async function loadBitmap(blob) {
+    if (window.createImageBitmap)
+      try {
+        return await createImageBitmap(blob);
+      } catch {}
+    return await new Promise((ok, no) => {
+      const i = new Image(),
+        u = URL.createObjectURL(blob);
+      (i.onload = () => (URL.revokeObjectURL(u), ok(i))), (i.onerror = no), (i.src = u);
+    });
+  }
+  function toCanvas(img) {
+    const w = img.width,
+      h = img.height;
+    let k = Math.min(1, 1600 / Math.max(w, h));
+    Math.max(w, h) < 500 && (k = Math.min(3, 700 / Math.max(w, h)));
+    const cv = document.createElement("canvas");
+    (cv.width = Math.max(1, Math.round(w * k))), (cv.height = Math.max(1, Math.round(h * k)));
+    const g = cv.getContext("2d", { willReadFrequently: !0 });
+    (g.fillStyle = "#fff"), g.fillRect(0, 0, cv.width, cv.height); // прозрачный PNG — на белом
+    (g.imageSmoothingQuality = "high"), g.drawImage(img, 0, 0, cv.width, cv.height);
+    return cv;
+  }
+  async function putImage(blob, slot = S.slot) {
+    if (!blob) return;
+    if (blob.type && !blob.type.startsWith("image/")) return status("Это не картинка. Нужен скриншот, фото или файл PNG / JPG.", !0);
+    let img;
+    try {
+      img = await loadBitmap(blob);
+    } catch {
+      return status("Не получилось открыть картинку. Подойдёт PNG или JPG.", !0);
+    }
+    const cv = toCanvas(img);
+    img.close && img.close();
+    if (slot === "ref") {
+      (ref = { cv, w: cv.width, h: cv.height }), (S.refT = { dx: 0, dy: 0, k: 1 }), saveImg("ref", cv);
+      S.view === "drw" && (S.view = "side");
+      // референс есть — следующая картинка будет рисунком
+      (S.slot = "drw"), status(drw ? "Референс заменён." : `Референс на месте. Теперь скопируй свой рисунок и нажми ${kPaste}.`);
+      save(), ui(), fit(), draw();
+    } else (S.slot = "drw"), save(), await setDrawing(cv, !0);
+  }
+  async function setDrawing(cv, persist, demo) {
+    const d = (drw = { cv, w: cv.width, h: cv.height, strokes: [], demo: !!demo });
+    (res = null), (sel = null), (pending = !1), jobId++;
+    persist && saveImg("drw", cv);
+    status("Распознаю линии на рисунке…"), ui(), fit(), draw(), report();
+    await new Promise((r) => setTimeout(r, 30)); // дать показаться «распознаю…»
+    if (drw !== d) return; // пока ждали, рисунок убрали или заменили
+    let v;
+    try {
+      const data = cv.getContext("2d", { willReadFrequently: !0 }).getImageData(0, 0, cv.width, cv.height);
+      v = Vectorize.vectorize(data, { keepEdge: !0, maxEdges: 3000 });
+    } catch (e) {
+      return status("Не получилось распознать картинку: " + ((e && e.message) || e), !0);
+    }
+    if (v.error)
+      return status(
+        v.error === "busy"
+          ? "На картинке слишком много тёмного — заливка, штриховка или фото. Нужен линейный рисунок: обрежь лишнее."
+          : v.error === "small"
+            ? "Картинка слишком маленькая."
+            : "Не нашёл на картинке линий. Нужен рисунок тёмными линиями на светлом фоне (или светлыми на тёмном).",
+        !0,
+      );
+    drw.strokes = v.strokes.map((pts) => ({ pts, hidden: !1 }));
+    drw.strokeWidth = v.strokeWidth;
+    analyze();
+  }
+  function clearSlot(slot) {
+    slot === "ref" ? (ref = null) : ((drw = null), (res = null), (sel = null), jobId++);
+    saveImg(slot, null), (S.slot = slot), save(), status(""), ui(), fit(), draw(), report();
+  }
+
+  // ---------- анализ в фоновом потоке (тот же код, что у проверки куба) ----------
+  let wSrc = "";
+  try {
+    wSrc = $("worker-src").textContent || "";
+  } catch {}
+  let worker = null,
+    noWorker = !1,
+    local = null,
+    lastJob = null;
+  function getWorker() {
+    if (worker || noWorker) return worker;
+    try {
+      if (typeof Worker === "undefined" || wSrc.length < 100) throw 0;
+      worker = new Worker(URL.createObjectURL(new Blob([wSrc], { type: "text/javascript" })));
+      worker.onmessage = (e) => onResult(e.data);
+      worker.onerror = (ev) => {
+        ev && ev.preventDefault && ev.preventDefault();
+        try {
+          worker.terminate();
+        } catch {}
+        (worker = null), (noWorker = !0), lastJob && lastJob.id === jobId && runLocal(lastJob);
+      };
+    } catch {
+      (worker = null), (noWorker = !0);
+    }
+    return worker;
+  }
+  function runLocal(job) {
+    setTimeout(() => {
+      if (job.id !== jobId) return;
+      try {
+        if (!local) {
+          const fake = { postMessage: (m) => fake.cb && fake.cb(m) };
+          new Function("self", wSrc)(fake), (local = fake);
+        }
+        (local.cb = onResult), local.onmessage({ data: job });
+      } catch (e) {
+        console.error(e), status("Ошибка анализа", !0);
+      }
+    }, 0);
+  }
+  function analyze() {
+    if (!drw || !drw.strokes.length) return;
+    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h } };
+    (lastJob = job), (busy = !0), (pending = !0), status("Ищу точки схода и горизонт…"), report();
+    const w = getWorker();
+    w ? w.postMessage(job) : runLocal(job);
+  }
+  function onResult(m) {
+    if (!m || m.id !== jobId) return;
+    if (m.error) return console.error(m.error), (busy = pending = !1), status("Ошибка анализа", !0);
+    (res = m.result), (pending = !!m.partial), (busy = !1);
+    status(m.partial ? "Разбираю коробки по отдельности…" : `${res.lines.length} линий · ${Math.round(res.ms + (res.boxMs || 0))} мс`);
+    userView || fit(), report(), draw();
+  }
+
+  // ---------- вид ----------
+  const cv = $("whCv"),
+    ctx = cv.getContext("2d");
+  let view = { s: 1, ox: 0, oy: 0 },
+    userView = !1,
+    W = 0,
+    H = 0,
+    dpr = 1,
+    col = {};
+  const css = (k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
+  const PAL = ["#2C68D6", "#BF3A8C", "#0E8FA8", "#7C5CD6", "#A86F12", "#5B7F1A", "#D9468F", "#1593B5", "#8A5A2B", "#4466AA"];
+  const readColors = () =>
+    (col = {
+      paper: css("--paper"),
+      desk: css("--desk"),
+      ink: css("--ink"),
+      muted: css("--muted"),
+      faint: css("--faint"),
+      line: css("--line"),
+      horizon: css("--horizon"),
+      answer: css("--answer"),
+      bad: css("--bad"),
+      warn: css("--warn"),
+    });
+  const vpColor = (k) => {
+    const P = res && res.vps[k];
+    if (!P) return col.faint;
+    if (P.kind === "vert" || P.kind === "vert2") return "#4B5D7A";
+    let n = 0;
+    for (let i = 0; i < k; i++) res.vps[i].kind !== "vert" && res.vps[i].kind !== "vert2" && n++;
+    return PAL[n % PAL.length];
+  };
+  const showRef = () => ref && S.view !== "drw";
+  // где лежит референс (в координатах рисунка)
+  function refRect() {
+    if (!ref) return null;
+    if (!drw) return { x: 0, y: 0, w: ref.w, h: ref.h };
+    if (S.view === "side") {
+      const k = drw.h / ref.h,
+        gap = 0.04 * Math.max(drw.w, drw.h);
+      return { x: -gap - ref.w * k, y: 0, w: ref.w * k, h: drw.h };
+    }
+    const k0 = Math.min(drw.w / ref.w, drw.h / ref.h) * S.refT.k,
+      w = ref.w * k0,
+      h = ref.h * k0;
+    return { x: drw.w / 2 - w / 2 + S.refT.dx, y: drw.h / 2 - h / 2 + S.refT.dy, w, h };
+  }
+  function resize() {
+    const r = cv.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    if (!r.width || !r.height) return !1;
+    (W = r.width), (H = r.height), (cv.width = Math.round(W * dpr)), (cv.height = Math.round(H * dpr));
+    return !0;
+  }
+  function fit(withVP) {
+    if (!W) return;
+    let x0 = 1 / 0,
+      y0 = 1 / 0,
+      x1 = -1 / 0,
+      y1 = -1 / 0;
+    const add = (p) => ((x0 = Math.min(x0, p[0])), (x1 = Math.max(x1, p[0])), (y0 = Math.min(y0, p[1])), (y1 = Math.max(y1, p[1])));
+    drw && (add([0, 0]), add([drw.w, drw.h]));
+    const rr = showRef() && refRect();
+    rr && (add([rr.x, rr.y]), add([rr.x + rr.w, rr.y + rr.h]));
+    if (!isFinite(x0)) return;
+    if (res && drw) {
+      const d = res.size || drw.w;
+      if (withVP) for (const P of res.vps) P.pt && Math.hypot(P.pt[0] - res.center[0], P.pt[1] - res.center[1]) < 25 * d && add(P.pt);
+      // горизонт — в кадр, если он недалеко
+      if (res.horizon && S.show.hor) {
+        const hp = res.horizon.p;
+        Math.abs(hp[1] - (y0 + y1) / 2) < 1.2 * (y1 - y0) && add([hp[0], hp[1]]);
+      }
+    }
+    const pad = 28,
+      s = Math.min((W - 2 * pad) / Math.max(1, x1 - x0), (H - 2 * pad) / Math.max(1, y1 - y0));
+    (view = { s, ox: W / 2 - (s * (x0 + x1)) / 2, oy: H / 2 - (s * (y0 + y1)) / 2 }), (userView = !1);
+  }
+  const inSel = (l) => !sel || (sel.lines && sel.lines.has(l.id)) || (sel.vps && sel.vps.has(l.vp));
+
+  function draw() {
+    if (!W) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    (ctx.fillStyle = col.desk), ctx.fillRect(0, 0, W, H);
+    ctx.setTransform(dpr * view.s, 0, 0, dpr * view.s, dpr * view.ox, dpr * view.oy);
+    const px = (n) => n / view.s,
+      seg = (a, b, color, w, dash, alpha = 1) => {
+        ctx.beginPath(), ctx.moveTo(a[0], a[1]), ctx.lineTo(b[0], b[1]);
+        (ctx.strokeStyle = color), (ctx.lineWidth = px(w)), ctx.setLineDash(dash ? dash.map(px) : []), (ctx.globalAlpha = alpha), ctx.stroke();
+        (ctx.globalAlpha = 1), ctx.setLineDash([]);
+      };
+    (ctx.lineCap = "round"), (ctx.lineJoin = "round");
+    // картинки: референс, поверх — рисунок (умножение: белая бумага рисунка пропускает референс)
+    const rr = showRef() && refRect(),
+      over = rr && drw && S.view === "over";
+    if (rr) {
+      (ctx.globalAlpha = over ? S.alpha : 1), ctx.drawImage(ref.cv, rr.x, rr.y, rr.w, rr.h), (ctx.globalAlpha = 1);
+      over || ((ctx.strokeStyle = col.line), (ctx.lineWidth = px(1)), ctx.strokeRect(rr.x, rr.y, rr.w, rr.h));
+      if (!over && drw) {
+        (ctx.fillStyle = col.muted), (ctx.font = `600 ${px(12)}px system-ui, sans-serif`), ctx.fillText("референс", rr.x, rr.y - px(6));
+        ctx.fillText("мой рисунок", 0, -px(6));
+      }
+    }
+    if (drw) {
+      const dim = res && S.show.lines;
+      over && (ctx.globalCompositeOperation = "multiply");
+      (ctx.globalAlpha = dim ? 0.45 : 1), ctx.drawImage(drw.cv, 0, 0), (ctx.globalAlpha = 1);
+      ctx.globalCompositeOperation = "source-over";
+      over || ((ctx.strokeStyle = col.line), (ctx.lineWidth = px(1)), ctx.strokeRect(0, 0, drw.w, drw.h));
+    }
+    if (!res || !drw) return;
+    // рядом с референсом разметка рисунка на референс не заходит
+    ctx.save();
+    if (rr && !over) {
+      ctx.beginPath(), ctx.rect(-1e7, -1e7, 2e7, 2e7), ctx.rect(rr.x - px(4), rr.y - px(4), rr.w + px(8), rr.h + px(8));
+      ctx.clip("evenodd");
+    }
+    drawMarks(px, seg);
+    ctx.restore();
+  }
+  function drawMarks(px, seg) {
+    const L0 = -view.ox / view.s,
+      L1 = (W - view.ox) / view.s,
+      T0 = -view.oy / view.s,
+      T1 = (H - view.oy) / view.s,
+      big = 4 * Math.hypot(L1 - L0, T1 - T0) + 4 * res.size;
+    // горизонт
+    if (res.horizon && S.show.hor) {
+      const { p, dir } = res.horizon;
+      seg([p[0] - dir[0] * big, p[1] - dir[1] * big], [p[0] + dir[0] * big, p[1] + dir[1] * big], col.horizon, 1.6, null, 0.9);
+      // подпись — у правого края (слева сверху плашка с итогом)
+      const t = (L1 - px(180) - p[0]) / (dir[0] || 1e-9),
+        q = [p[0] + dir[0] * t, p[1] + dir[1] * t];
+      (ctx.fillStyle = col.horizon), (ctx.font = `600 ${px(12)}px system-ui, sans-serif`), ctx.fillText("горизонт — уровень глаз", q[0], q[1] + px(16));
+    }
+    // лучи к точкам схода — от ближнего к точке конца линии
+    if (S.show.vp)
+      for (const l of res.lines) {
+        if (l.vp < 0 || (l.state !== "ok" && l.state !== "err" && l.state !== "warn") || !inSel(l)) continue;
+        const P = res.vps[l.vp];
+        let a, b;
+        if (P.pt) {
+          const da = Math.hypot(l.a[0] - P.pt[0], l.a[1] - P.pt[1]),
+            db = Math.hypot(l.b[0] - P.pt[0], l.b[1] - P.pt[1]);
+          (a = da < db ? l.a : l.b), (b = P.pt);
+        } else {
+          const s = (l.b[0] - l.a[0]) * P.dir[0] + (l.b[1] - l.a[1]) * P.dir[1] > 0;
+          (a = s ? l.b : l.a), (b = [a[0] + P.dir[0] * (s ? big : -big), a[1] + P.dir[1] * (s ? big : -big)]);
+        }
+        seg(a, b, l.state === "ok" ? vpColor(l.vp) : l.state === "err" ? col.bad : col.warn, 1, [6, 5], sel ? 0.8 : 0.45);
+      }
+    // линии рисунка
+    if (S.show.lines)
+      for (const l of res.lines) {
+        if (l.state === "short") continue;
+        const on = inSel(l),
+          c = l.state === "err" ? col.bad : l.state === "warn" ? col.warn : l.state === "ok" ? vpColor(l.vp) : col.faint;
+        seg(l.a, l.b, c, l.state === "err" ? 3.4 : l.state === "warn" ? 3 : 2.4, null, on ? 1 : 0.18);
+      }
+    // как надо: от угла в точку схода
+    if (S.show.fix)
+      for (const l of res.lines) {
+        if (!l.fix || !inSel(l)) continue;
+        seg(l.fix.p, l.fix.q, col.answer, 2.2, [7, 5]);
+        ctx.beginPath(), ctx.arc(l.fix.p[0], l.fix.p[1], px(3.5), 0, 7), (ctx.fillStyle = col.answer), ctx.fill();
+      }
+    // коробки по отдельности
+    if (S.show.boxes && res.boxes)
+      res.boxes.forEach((b, i) => {
+        const on = !sel || sel.box === i,
+          c = b.score >= 85 ? col.answer : b.score >= 65 ? col.horizon : col.bad;
+        for (const [p, q] of b.segs) seg(p, q, c, 4, null, on ? 0.35 : 0.08);
+        const x = Math.min(...b.segs.flatMap((s) => [s[0][0], s[1][0]])),
+          y = Math.min(...b.segs.flatMap((s) => [s[0][1], s[1][1]]));
+        (ctx.globalAlpha = on ? 1 : 0.3), (ctx.fillStyle = c), (ctx.font = `700 ${px(13)}px ui-monospace, monospace`);
+        ctx.fillText(`${i + 1}: ${b.score ?? "—"}`, x, y - px(6)), (ctx.globalAlpha = 1);
+      });
+    // точки схода
+    res.vps.forEach((P, k) => {
+      if (!P.pt || (sel && sel.vps && !sel.vps.has(k) && !(sel.lines && P.ids.some((i) => sel.lines.has(i))))) return;
+      const c = vpColor(k),
+        off = P.kind === "off";
+      ctx.beginPath(), ctx.arc(P.pt[0], P.pt[1], px(6), 0, 7), (ctx.fillStyle = col.paper), ctx.fill();
+      (ctx.lineWidth = px(off ? 3 : 2.2)), (ctx.strokeStyle = off ? col.bad : c), ctx.stroke();
+      ctx.beginPath(), ctx.arc(P.pt[0], P.pt[1], px(2.4), 0, 7), (ctx.fillStyle = c), ctx.fill();
+      (ctx.fillStyle = off ? col.bad : c), (ctx.font = `700 ${px(12)}px system-ui, sans-serif`), ctx.fillText(`ТС ${k + 1}`, P.pt[0] + px(9), P.pt[1] - px(8));
+    });
+  }
+
+  // ---------- отчёт ----------
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? b : c);
+  function vpText(P) {
+    const n = `${P.n} ${plural(P.n, "линия", "линии", "линий")}`;
+    if (P.kind === "vert") return P.pt ? `вертикали · третья точка ${P.pt[1] > res.center[1] ? "внизу" : "вверху"} · ${n}` : `вертикали · параллельны · ${n}`;
+    if (P.kind === "vert2") return `почти вертикали · ${n}`;
+    if (P.kind === "front") return `параллельны горизонту · ${n}`;
+    if (P.kind === "incl") return `наклонные, параллельны · ${n}`;
+    if (P.kind === "off") return `${P.off < 0 ? "выше" : "ниже"} горизонта · ${n}`;
+    return `на горизонте${P.pair ? " · по двум линиям" : ""} · ${n}`;
+  }
+  function report() {
+    const sum = $("whSum");
+    $("whIssuesCard").hidden = $("whVpCard").hidden = $("whBoxCard").hidden = !0;
+    if (!drw) {
+      sum.innerHTML = ref
+        ? `<h2>Мой рисунок</h2><p>Референс вставлен. Теперь скопируй свой рисунок и нажми <kbd>${kPaste}</kbd> — или перетащи файл на лист.</p>`
+        : `<h2>Рисунок целиком</h2><p>Вставь референс (<kbd>${kPaste}</kbd>), потом свой рисунок. Референс можно пропустить.</p>`;
+      return;
+    }
+    if (!res) {
+      sum.innerHTML = `<h2>Мой рисунок</h2><p>${esc(msg || "Распознаю линии…")}</p>`;
+      return;
+    }
+    if (res.error || !res.vps.length) {
+      sum.innerHTML = `<h2>Мой рисунок</h2><p>Не нашёл точек схода: нужно хотя бы три прямые линии одного направления. Линий распознано: ${res.lines.length}.</p><p class="small">Лучше всего читаются тёмные тонкие линии на светлом фоне без штриховки и текста.</p>`;
+      return;
+    }
+    const st = res.stats,
+      sc = res.score,
+      nErr = res.issues.filter((i) => i.sev >= 2).length,
+      grade = !nErr ? (sc >= 92 ? "Перспектива верная" : "Почти всё верно") : sc >= 80 ? (st.err + nErr - (st.err ? 1 : 0) === 1 ? "Одна ошибка" : "Почти всё верно") : sc >= 60 ? "Есть ошибки" : "Много ошибок",
+      hor = res.horizon,
+      vert = res.vps.find((P) => P.kind === "vert"),
+      persp = vert && vert.pt ? `трёхточечная: вертикали сходятся ${vert.pt[1] > res.center[1] ? "вниз (смотрим сверху)" : "вверх (смотрим снизу)"}` : vert ? "вертикали параллельны" : "вертикалей не нашёл",
+      horTxt = !hor ? "" : (() => {
+        const ys = [0, drw.h],
+          y = hor.p[1];
+        return y < ys[0] ? "горизонт выше рисунка — смотрим сверху" : y > ys[1] ? "горизонт ниже рисунка — смотрим снизу" : "горизонт проходит через рисунок";
+      })();
+    sum.innerHTML = `<h2>Итог</h2>
+      <div class="whscore"><b>${sc}</b><span>${grade}</span></div>
+      <ul class="whstats">
+        <li><i style="background:${PAL[0]}"></i>сходятся в точки схода: ${st.ok} ${plural(st.ok, "линия", "линии", "линий")}</li>
+        ${st.err ? `<li><i style="background:${col.bad}"></i>мимо точки схода: ${st.err}</li>` : ""}
+        ${st.warn ? `<li><i style="background:${col.warn}"></i>чуть мимо: ${st.warn}</li>` : ""}
+        ${st.free ? `<li><i style="background:${col.faint}"></i>не с чем сравнить: ${st.free}</li>` : ""}
+        <li>${esc(persp)}${horTxt ? " · " + esc(horTxt) : ""}</li>
+        ${res.curves ? `<li>кривые линии (эллипсы, дуги) пока не проверяю: ${res.curves}</li>` : ""}
+      </ul>${drw.demo ? `<p class="small">Это пример: в нём одно ребро нарочно идёт мимо точки схода.</p>` : ""}`;
+    const iss = res.issues;
+    $("whIssuesCard").hidden = !1;
+    $("whIssues").innerHTML = iss.length
+      ? iss
+          .map(
+            (i, k) =>
+              `<li class="issue" data-k="${k}" data-sev="${i.sev}"${i.lines || i.vps ? " data-lines" : ""}><h3><span class="sevtag">${i.sev >= 2 ? "ошибка" : "заметка"}</span>${esc(i.title)}</h3><p>${esc(i.text || "")}</p></li>`,
+          )
+          .join("")
+      : `<li class="issue" data-sev="0"><h3>Всё сходится</h3><p>Все проверяемые линии идут в свои точки схода, точки схода — на одном горизонте.</p></li>`;
+    $("whVpCard").hidden = !1;
+    $("whVps").innerHTML = res.vps
+      .map((P, k) => `<li data-k="${k}"><span class="sw" style="background:${P.kind === "off" ? col.bad : vpColor(k)}"></span><span class="nm">ТС ${k + 1}<small>${esc(vpText(P))}</small></span></li>`)
+      .join("");
+    $("whBoxCard").hidden = !1;
+    $("whBoxes").innerHTML = pending
+      ? `<li class="issue" data-sev="0"><h3>Считаю…</h3><p>Каждая коробка разбирается отдельно, это несколько секунд.</p></li>`
+      : res.boxSkipped
+        ? `<li class="issue" data-sev="0"><h3>Слишком много линий</h3><p>Коробки по отдельности разбираю, когда линий не больше 70.</p></li>`
+        : res.boxes.length
+          ? res.boxes
+              .map(
+                (b, i) =>
+                  `<li class="issue${sel && sel.box === i ? " on" : ""}" data-box="${i}" data-sev="${b.score >= 85 ? 0 : b.score >= 65 ? 1 : 2}"><h3>Коробка ${i + 1} — ${b.score ?? "—"} · ${esc(b.grade)}</h3><p>${b.issues.length ? b.issues.map((x) => esc(x.title)).join(" · ") : "замечаний нет"}</p></li>`,
+              )
+              .join("")
+          : `<li class="issue" data-sev="0"><h3>Коробок не узнал</h3><p>Коробка узнаётся, когда у неё видно три грани (или две и рёбра вглубь).</p></li>`;
+    badge();
+  }
+  function badge() {
+    const b = $("whBadge");
+    if (!res || !drw || res.error) return void (b.hidden = !0);
+    const e = res.stats.err + res.issues.filter((i) => i.sev >= 2 && i.kind !== "miss").length;
+    b.hidden = !1;
+    b.innerHTML = `Точек схода: <b>${res.vps.length}</b> · ${e ? `ошибок: <b>${e}</b>` : "<b>ошибок нет</b>"}${sel ? " · <b>Esc</b> — показать всё" : ""}`;
+  }
+  function status(t, err) {
+    (msg = t), ($("whStatus").textContent = t), $("whStatus").classList.toggle("bad", !!err);
+    err && ((busy = pending = !1), report());
+  }
+  function ui() {
+    $("whSlotRef").setAttribute("aria-pressed", S.slot === "ref");
+    $("whSlotDrw").setAttribute("aria-pressed", S.slot === "drw");
+    $("whClrRef").hidden = !ref;
+    $("whClrDrw").hidden = !drw;
+    document.querySelectorAll("#wholeTab [data-wv]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.wv === S.view));
+    $("whAlpha").hidden = $("whAlign").hidden = !(ref && drw && S.view === "over");
+    $("whAlpha").value = S.alpha;
+    $("whEmpty").hidden = !!(ref || drw);
+    for (const [id, k] of [["whLVp", "vp"], ["whLHor", "hor"], ["whLLines", "lines"], ["whLFix", "fix"], ["whLBoxes", "boxes"]]) $(id).setAttribute("aria-pressed", !!S.show[k]);
+    badge();
+  }
+  const setSel = (s) => ((sel = s), badge(), draw(), document.querySelectorAll("#whIssues .issue, #whBoxes .issue").forEach((li) => li.classList.toggle("on", !!s && ((s.issue !== undefined && +li.dataset.k === s.issue && li.closest("#whIssues")) || (s.box !== undefined && li.dataset.box !== undefined && +li.dataset.box === s.box)))));
+
+  // ---------- управление ----------
+  $("whIssues").addEventListener("click", (e) => {
+    const li = e.target.closest(".issue[data-k]");
+    if (!li || !res) return;
+    const i = res.issues[+li.dataset.k];
+    if (!i || (!i.lines && !i.vps)) return;
+    sel && sel.issue === +li.dataset.k ? setSel(null) : setSel({ issue: +li.dataset.k, lines: new Set(i.lines || []), vps: new Set(i.vps || []) });
+  });
+  $("whVps").addEventListener("mouseover", (e) => {
+    const li = e.target.closest("li[data-k]");
+    li && res && setSel({ vps: new Set([+li.dataset.k]) });
+  });
+  $("whVps").addEventListener("mouseleave", () => sel && sel.vps && !sel.lines && setSel(null));
+  $("whBoxes").addEventListener("click", (e) => {
+    const li = e.target.closest(".issue[data-box]");
+    if (!li || !res) return;
+    const i = +li.dataset.box;
+    sel && sel.box === i ? setSel(null) : ((S.show.boxes = !0), ui(), setSel({ box: i, lines: new Set() }));
+  });
+  $("whSlotRef").onclick = () => ((S.slot = "ref"), save(), ui(), status(`Следующая картинка (${kPaste}) станет референсом.`));
+  $("whSlotDrw").onclick = () => ((S.slot = "drw"), save(), ui(), status(`Следующая картинка (${kPaste}) станет твоим рисунком.`));
+  $("whClrRef").onclick = () => clearSlot("ref");
+  $("whClrDrw").onclick = () => clearSlot("drw");
+  $("whSkip").onclick = () => ((S.slot = "drw"), save(), ui(), status(`Скопируй свой рисунок и нажми ${kPaste}.`));
+  $("whDemo").onclick = () => demo();
+  $("whFile").addEventListener("change", (e) => {
+    const f = e.target.files && e.target.files[0];
+    f && putImage(f), (e.target.value = "");
+  });
+  $("whPaste").onclick = async () => {
+    try {
+      const items = await navigator.clipboard.read();
+      for (const it of items) {
+        const t = it.types.find((x) => x.startsWith("image/"));
+        if (t) return void putImage(await it.getType(t));
+      }
+      status(`В буфере обмена нет картинки. Сними рисунок в буфер (${isMac ? "⌃⇧⌘4" : "PrtSc"}) и нажми ${kPaste}.`);
+    } catch {
+      status(`Нажми ${kPaste}: по кнопке браузер не даёт прочитать буфер обмена.`);
+    }
+  };
+  document.querySelectorAll("#wholeTab [data-wv]").forEach((b) => (b.onclick = () => ((S.view = b.dataset.wv), save(), ui(), fit(), draw())));
+  $("whAlpha").oninput = (e) => ((S.alpha = +e.target.value), save(), draw());
+  $("whAlign").onclick = () => ((S.refT = { dx: 0, dy: 0, k: 1 }), save(), draw());
+  const toggle = (k) => ((S.show[k] = !S.show[k]), save(), ui(), draw());
+  $("whLVp").onclick = () => toggle("vp");
+  $("whLHor").onclick = () => toggle("hor");
+  $("whLLines").onclick = () => toggle("lines");
+  $("whLFix").onclick = () => toggle("fix");
+  $("whLBoxes").onclick = () => toggle("boxes");
+  $("whFit").onclick = () => (fit(!1), draw());
+  $("whFitVP").onclick = () => (fit(!0), draw());
+  const active = () => document.body.dataset.tab === "whole";
+
+  document.addEventListener("paste", (e) => {
+    if (!active()) return;
+    const items = [...((e.clipboardData && e.clipboardData.items) || [])],
+      it = items.find((i) => i.kind === "file" && i.type.startsWith("image/"));
+    if (!it) return void (items.length && e.target.tagName !== "INPUT" && status(`В буфере обмена текст, а не картинка. Сними рисунок в буфер и нажми ${kPaste}.`));
+    e.preventDefault(), putImage(it.getAsFile());
+  });
+  {
+    let depth = 0;
+    const st = $("whStage"),
+      hasFile = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
+    st.addEventListener("dragenter", (e) => hasFile(e) && (e.preventDefault(), depth++, ($("whDrop").hidden = !1)));
+    st.addEventListener("dragover", (e) => hasFile(e) && (e.preventDefault(), (e.dataTransfer.dropEffect = "copy")));
+    st.addEventListener("dragleave", () => --depth <= 0 && ((depth = 0), ($("whDrop").hidden = !0)));
+    st.addEventListener("drop", (e) => {
+      if (!hasFile(e)) return;
+      e.preventDefault(), (depth = 0), ($("whDrop").hidden = !0);
+      const f = [...e.dataTransfer.files].find((f) => f.type.startsWith("image/")) || e.dataTransfer.files[0];
+      putImage(f);
+    });
+  }
+  // мышь: сдвиг листа; Shift — сдвиг референса в режиме «поверх»; щелчок по линии — её направление
+  let drag = null;
+  const toPage = (e) => {
+    const r = cv.getBoundingClientRect();
+    return [(e.clientX - r.left - view.ox) / view.s, (e.clientY - r.top - view.oy) / view.s];
+  };
+  const pickLine = (p) => {
+    if (!res) return null;
+    let best = null,
+      bd = 9 / view.s;
+    for (const l of res.lines) {
+      if (l.state === "short") continue;
+      const v = [l.b[0] - l.a[0], l.b[1] - l.a[1]],
+        t = Math.max(0, Math.min(1, ((p[0] - l.a[0]) * v[0] + (p[1] - l.a[1]) * v[1]) / (v[0] * v[0] + v[1] * v[1] || 1))),
+        d = Math.hypot(p[0] - l.a[0] - t * v[0], p[1] - l.a[1] - t * v[1]);
+      d < bd && ((bd = d), (best = l));
+    }
+    return best;
+  };
+  cv.addEventListener("pointerdown", (e) => {
+    cv.setPointerCapture(e.pointerId);
+    const moveRef = e.shiftKey && ref && drw && S.view === "over";
+    drag = { x: e.clientX, y: e.clientY, ox: view.ox, oy: view.oy, moved: !1, moveRef, dx: S.refT.dx, dy: S.refT.dy };
+    cv.classList.toggle(moveRef ? "moveref" : "drag", !0);
+  });
+  cv.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x,
+      dy = e.clientY - drag.y;
+    Math.hypot(dx, dy) > 4 && (drag.moved = !0);
+    if (!drag.moved) return;
+    drag.moveRef ? ((S.refT.dx = drag.dx + dx / view.s), (S.refT.dy = drag.dy + dy / view.s)) : ((view.ox = drag.ox + dx), (view.oy = drag.oy + dy), (userView = !0));
+    draw();
+  });
+  const end = (e) => {
+    if (drag && !drag.moved && res) {
+      const l = pickLine(toPage(e));
+      l ? setSel({ lines: new Set([l.id]), vps: new Set(l.vp >= 0 ? [l.vp] : []) }) : sel && setSel(null);
+    }
+    drag && drag.moveRef && save();
+    (drag = null), cv.classList.remove("drag", "moveref");
+  };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", () => ((drag = null), cv.classList.remove("drag", "moveref")));
+  cv.addEventListener("contextmenu", (e) => e.preventDefault());
+  cv.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      const k = Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015));
+      if (e.shiftKey && ref && drw && S.view === "over") return (S.refT.k = Math.min(8, Math.max(0.1, S.refT.k * k))), save(), draw();
+      const r = cv.getBoundingClientRect(),
+        mx = e.clientX - r.left,
+        my = e.clientY - r.top,
+        s = Math.min(60, Math.max(0.01, view.s * k));
+      (view = { s, ox: mx - ((mx - view.ox) * s) / view.s, oy: my - ((my - view.oy) * s) / view.s }), (userView = !0), draw();
+    },
+    { passive: !1 },
+  );
+  window.addEventListener("keydown", (e) => {
+    if (!active() || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
+    const k = e.key.toLowerCase();
+    if (k === "f" || k === "а") $("whFit").click();
+    else if (k === "v" || k === "м") $("whFitVP").click();
+    else if (k === "t" || k === "е") toggle("vp");
+    else if (k === "h" || k === "р") toggle("hor");
+    else if (k === "l" || k === "д") toggle("lines");
+    else if (k === "b" || k === "и") toggle("boxes");
+    else if (k === " ") toggle("fix");
+    else if (k === "escape") setSel(null);
+    else return;
+    e.preventDefault();
+  });
+
+  // ---------- пример: три коробки с общим горизонтом, одно ребро нарочно мимо точки схода ----------
+  const DEMO = [[310,772,336,817],[313,773,315,535],[333,814,337,561],[336,818,635,754],[310,535,334,560],[311,538,593,505],[334,558,635,525],[634,752,633,526],[592,507,633,522],[939,703,988,808],[938,703,941,496],[987,809,985,559],[987,813,1248,803],[942,497,986,555],[941,497,1152,494],[988,553,1250,553],[1250,803,1250,550],[1154,494,1250,554],[668,879,667,679],[669,875,845,898],[768,592,666,679],[767,595,911,605],[670,676,842,694],[912,768,843,903],[909,768,910,603],[845,901,819,695],[914,603,844,695]];
+  function demo() {
+    const c = document.createElement("canvas");
+    (c.width = 1600), (c.height = 1000);
+    const g = c.getContext("2d");
+    (g.fillStyle = "#fff"), g.fillRect(0, 0, c.width, c.height), (g.strokeStyle = "#222"), (g.lineWidth = 2.6), (g.lineCap = "round");
+    for (const [x0, y0, x1, y1] of DEMO) g.beginPath(), g.moveTo(x0, y0), g.lineTo(x1, y1), g.stroke();
+    // поля вокруг рисунка
+    const k = document.createElement("canvas");
+    (k.width = 1100), (k.height = 549);
+    const gk = k.getContext("2d");
+    (gk.fillStyle = "#fff"), gk.fillRect(0, 0, k.width, k.height), gk.drawImage(c, -230, -424);
+    status("Пример: три коробки."), setDrawing(k, !1, !0);
+  }
+
+  // ---------- запуск ----------
+  const recolor = () => (readColors(), report(), draw());
+  matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", recolor);
+  new MutationObserver(recolor).observe(document.documentElement, { attributes: !0, attributeFilter: ["data-theme"] });
+  new ResizeObserver(() => {
+    if (!active()) return;
+    resize() && (userView || fit(), draw());
+  }).observe($("whStage"));
+  window.addEventListener("perspective-tab", (e) => e.detail === "whole" && requestAnimationFrame(() => (readColors(), resize() && (userView || fit(), draw()))));
+  readColors();
+  const restore = (slot) =>
+    new Promise((ok) => {
+      let url = null;
+      try {
+        url = localStorage.getItem(KEY + "." + slot);
+      } catch {}
+      if (!url) return ok(null);
+      const i = new Image();
+      (i.onload = () => ok(toCanvas(i))), (i.onerror = () => ok(null)), (i.src = url);
+    });
+  (async () => {
+    const r = await restore("ref"),
+      d = await restore("drw");
+    r && (ref = { cv: r, w: r.width, h: r.height });
+    ui(), report();
+    d ? await setDrawing(d, !1) : (resize(), fit(), draw());
+  })();
+  ui(), report();
+  window.perspectiveWhole = { state: S, get result() { return res; }, get pending() { return pending; }, get ref() { return ref; }, get drawing() { return drw; }, putImage, demo, analyze };
 })();
 </script>
 
