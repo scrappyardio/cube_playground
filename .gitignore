@@ -3,3 +3,7 @@ bench/last.json
 .DS_Store
 dist/
 bench/last_vec.json
+proto/.venv/
+proto/data/
+proto/out/
+__pycache__/
