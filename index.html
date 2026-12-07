@@ -151,6 +151,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
 #whCv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; cursor: grab }
 #whCv.drag { cursor: grabbing }
 #whCv.moveref { cursor: move }
+#whCv.mark { cursor: crosshair }
 .whslot { display: inline-flex; align-items: center; gap: 2px }
 .whslot .x { padding: 5px 6px; color: var(--muted) }
 .whgo { font-weight: 600 }
@@ -493,6 +494,11 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
           <button id="whPaste" title="Вставить картинку из буфера обмена в выбранное место (⌘V)"><svg viewBox="0 0 20 20"><rect x="4.5" y="3.5" width="11" height="14" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 3.5v-1h5v1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span>Вставить</span></button>
           <label class="file" title="Выбрать картинку на диске"><svg viewBox="0 0 20 20"><path d="M3.5 6.5v9h13v-9h-6l-1.5-2h-5.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>Файл…</span><input type="file" id="whFile" accept="image/*" hidden></label>
         </div>
+        <div class="grp" role="group" aria-label="Эллипсы">
+          <button id="whMark" aria-pressed="false" title="Отметить эллипс (E): щёлкни 5 и больше точек по его контуру, потом Enter. Программа подгонит эллипс и проверит, верно ли он повёрнут"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="7.5" ry="4.5" transform="rotate(-30 10 10)" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span>Отметить эллипс</span></button>
+          <button id="whMarkDone" hidden>Готово</button>
+          <button id="whMarkClr" class="icon" title="Убрать отмеченные эллипсы" aria-label="Убрать отмеченные эллипсы" hidden>×</button>
+        </div>
         <div class="grp" role="group" aria-label="Как показать референс">
           <button data-wv="side" title="Референс слева, рисунок справа">Рядом</button>
           <button data-wv="over" title="Референс полупрозрачно под рисунком. Shift + перетаскивание двигает референс, Shift + колесо — масштаб">Поверх</button>
@@ -541,6 +547,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
           <li>Рисунок делится на предметы — линии, которые касаются друг друга. У каждого предмета ищутся группы линий, сходящихся в одну <b>точку схода</b>; одинаковые точки разных предметов объединяются.</li>
           <li><b>Горизонт</b> — уровень глаз: на нём лежат точки схода всех горизонтальных линий, как бы ни были повёрнуты предметы. Он перпендикулярен вертикалям (или линии к третьей точке схода).</li>
           <li><b>Красная линия</b> почти идёт в точку схода своего направления, но мимо; зелёный пунктир — как она должна идти от угла. <b>Оранжевая</b> — чуть мимо. <b>Серая</b> — направление, с которым сравнить нечего.</li>
+          <li><b>Эллипс не нашёлся или нашёлся не тот?</b> Нажми «Отметить эллипс» (<kbd>E</kbd>), щёлкни 5 и больше точек по его контуру и нажми <kbd>Enter</kbd>. Программа подгонит эллипс и проверит его по оси цилиндра — по линиям его сторон.</li>
           <li><b>Эллипсы</b> — основания цилиндров. Короткая ось эллипса идёт вдоль оси цилиндра, в ту же точку схода, что и его стороны. Почти круглые эллипсы показываются пунктиром без оценки: у них ось не определить.</li>
           <li>Референс только для сравнения глазами: проверяется твой рисунок сам по себе.</li>
         </ul>
@@ -3275,160 +3282,276 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
     go(0, P.length - 1);
     return out;
   }
-  // Плавные дуги полилинии (шаг ~1,5): кривизна одного знака, не резкий угол, общий поворот от 40°.
-  function smoothArcs(P, diag) {
-    let n = P.length,
-      w = 3;
-    if (n < 2 * w + 4) return [];
-    let th = [];
-    for (let i = w; i < n - w; i++) th.push(Math.atan2(P[i + w][1] - P[i - w][1], P[i + w][0] - P[i - w][0]));
-    let dt = [];
-    for (let i = 1; i < th.length; i++) {
-      let d = th[i] - th[i - 1];
-      d > Math.PI && (d -= 2 * Math.PI), d < -Math.PI && (d += 2 * Math.PI), dt.push(d);
-    }
-    // сглаживание поворота по 5 точкам
-    let sm = dt.map((_, i) => {
-        let s = 0,
-          k = 0;
-        for (let j = Math.max(0, i - 2); j <= Math.min(dt.length - 1, i + 2); j++) (s += dt[j]), k++;
-        return s / k;
-      }),
-      step = 1.5,
-      kMin = step / (0.35 * diag), // почти прямая
-      kMax = step / 2.5, // резче — это угол
-      out = [],
-      run = [],
-      sgn = 0,
-      flush = () => {
-        let turn = run.reduce((g, i) => g + Math.abs(sm[i]), 0);
-        if (run.length * step >= 8 && turn >= (40 * Math.PI) / 180) for (let i of run) out.push(P[i + w + 1]);
-        (run = []), (sgn = 0);
-      };
-    sm.forEach((k, i) => {
-      let a = Math.abs(k),
-        sg = Math.sign(k);
-      if (a >= kMin && a <= kMax && (sgn === 0 || sg === sgn)) run.push(i), (sgn = sg);
-      else flush(), a >= kMin && a <= kMax && (run.push(i), (sgn = sg));
-    });
-    flush();
-    return out;
+  // ---------- эллипсы по туши ----------
+  // Маска туши → расстояние до ближайшей туши (в клетках), двухпроходное приближение 3-4.
+  function inkDistance(ink) {
+    let { W, H, data } = ink,
+      D = new Float32Array(W * H),
+      INF = 1e9;
+    for (let i = 0; i < W * H; i++) D[i] = data[i] ? 0 : INF;
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        let i = y * W + x,
+          v = D[i];
+        if (!v) continue;
+        x > 0 && (v = Math.min(v, D[i - 1] + 3));
+        if (y > 0) {
+          v = Math.min(v, D[i - W] + 3);
+          x > 0 && (v = Math.min(v, D[i - W - 1] + 4));
+          x < W - 1 && (v = Math.min(v, D[i - W + 1] + 4));
+        }
+        D[i] = v;
+      }
+    for (let y = H - 1; y >= 0; y--)
+      for (let x = W - 1; x >= 0; x--) {
+        let i = y * W + x,
+          v = D[i];
+        if (!v) continue;
+        x < W - 1 && (v = Math.min(v, D[i + 1] + 3));
+        if (y < H - 1) {
+          v = Math.min(v, D[i + W] + 3);
+          x < W - 1 && (v = Math.min(v, D[i + W + 1] + 4));
+          x > 0 && (v = Math.min(v, D[i + W - 1] + 4));
+        }
+        D[i] = v;
+      }
+    for (let i = 0; i < W * H; i++) D[i] /= 3;
+    // направление штрихов: структурный тензор сглаженной маски (окно 5×5). У нескольких петель наброска
+    // кольца направление общее — оно сохраняется и там, где скелет превращается в кашу.
+    let Bm = new Float32Array(W * H);
+    for (let y = 1; y < H - 1; y++)
+      for (let x = 1; x < W - 1; x++) {
+        let i = y * W + x,
+          sum = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sum += data[i + dy * W + dx];
+        Bm[i] = sum / 9;
+      }
+    let Jxx = new Float32Array(W * H),
+      Jxy = new Float32Array(W * H),
+      Jyy = new Float32Array(W * H);
+    for (let y = 1; y < H - 1; y++)
+      for (let x = 1; x < W - 1; x++) {
+        let i = y * W + x,
+          gx = Bm[i + 1] - Bm[i - 1],
+          gy = Bm[i + W] - Bm[i - W];
+        (Jxx[i] = gx * gx), (Jxy[i] = gx * gy), (Jyy[i] = gy * gy);
+      }
+    let box = (A) => {
+      let T = new Float32Array(W * H),
+        O = new Float32Array(W * H);
+      for (let y = 0; y < H; y++) {
+        let acc = 0;
+        for (let x = -2; x < W; x++) {
+          x + 2 < W && (acc += A[y * W + x + 2]), x - 3 >= 0 && (acc -= A[y * W + x - 3]);
+          x >= 0 && (T[y * W + x] = acc);
+        }
+      }
+      for (let x = 0; x < W; x++) {
+        let acc = 0;
+        for (let y = -2; y < H; y++) {
+          y + 2 < H && (acc += T[(y + 2) * W + x]), y - 3 >= 0 && (acc -= T[(y - 3) * W + x]);
+          y >= 0 && (O[y * W + x] = acc);
+        }
+      }
+      return O;
+    };
+    return { ...ink, D, Jxx: box(Jxx), Jxy: box(Jxy), Jyy: box(Jyy) };
   }
-  // Поиск эллипсов среди точек кривых: кучки точек, в каждой — устойчивый перебор (RANSAC) и уточнение.
-  function findEllipses(pts, diag, opt = {}) {
-    let out = [];
-    if (pts.length < 12) return out;
-    // кучки: точки ближе gap друг к другу
-    let gap = Math.max(4, 0.012 * diag),
-      cell = new Map(),
-      key = (x, y) => x + "," + y,
-      parent = pts.map((_, i) => i),
-      root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
-    pts.forEach((p, i) => {
-      let gx = Math.floor(p[0] / gap),
-        gy = Math.floor(p[1] / gap),
-        k = key(gx, gy);
-      cell.has(k) ? cell.get(k).push(i) : cell.set(k, [i]);
-    });
-    for (let [k, ids] of cell) {
-      let [gx, gy] = k.split(",").map(Number);
-      for (let dx = -1; dx <= 1; dx++)
-        for (let dy = -1; dy <= 1; dy++) {
-          let o = cell.get(key(gx + dx, gy + dy));
-          if (!o) continue;
-          for (let i of ids) for (let j of o) i < j && Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]) <= gap && (parent[root(i)] = root(j));
-        }
+  // Маска из штрихов (если картинки нет: рисунок мышью, стенд): линии толщиной ~2 на сетке с клеткой 1.
+  function strokeInk(strokes) {
+    let all = strokes.flatMap((s) => s.pts || []);
+    if (!all.length) return null;
+    let b = N(all),
+      ox = Math.floor(b.x0) - 4,
+      oy = Math.floor(b.y0) - 4,
+      W = Math.ceil(b.w) + 9,
+      H = Math.ceil(b.h) + 9;
+    if (W * H > 6e6) return null;
+    let data = new Uint8Array(W * H);
+    for (let s of strokes) {
+      let P = s.pts ? ae(s.pts, 0.7) : [];
+      for (let p of P)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            let x = Math.round(p[0] - ox) + dx,
+              y = Math.round(p[1] - oy) + dy;
+            x >= 0 && y >= 0 && x < W && y < H && (data[y * W + x] = 1);
+          }
     }
-    let groups = new Map();
-    pts.forEach((p, i) => {
-      let r = root(i);
-      groups.has(r) ? groups.get(r).push(p) : groups.set(r, [p]);
-    });
-    let seed = 12345,
-      rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647),
-      minR = Math.max(3, 0.005 * diag);
-    for (let G of groups.values()) {
-      let ext = N(G);
-      if (G.length < 14 || Math.max(ext.w, ext.h) < 2.2 * minR) continue;
-      let rest = G.slice();
-      // оценка кандидата: уточнение по своим точкам, охват дуги, плотность, «чистота», не многоугольник ли
-      const judge = (e0, rest) => {
-        let e = e0,
-          ins = [];
-        for (let k = 0; k < 3; k++) {
-          let tol = Math.max(1.6, 0.035 * (e.a + e.b));
-          ins = rest.filter((p) => ellDist(e, p).d <= tol);
-          let e2 = ins.length >= 6 && fitEllipse(ins);
-          if (!e2 || e2.a > 0.45 * diag) break;
-          e = e2;
-        }
-        let tol = Math.max(1.6, 0.035 * (e.a + e.b));
-        ins = rest.filter((p) => ellDist(e, p).d <= tol);
-        // сколько окружности покрыто точками (по 10°)
-        let bins = new Set(ins.map((p) => Math.floor(((ellDist(e, p).t + Math.PI) / (2 * Math.PI)) * 36) % 36)),
-          cover = bins.size * 10,
-          per = Math.PI * (3 * (e.a + e.b) - Math.sqrt((3 * e.a + e.b) * (e.a + 3 * e.b))),
-          dens = ins.length / Math.max(1, (per * cover) / 360),
-          // похож ли контур на эллипс: рядом с ним мало «чужих» точек (у скруглённого прямоугольника их много)
-          nearN = rest.filter((p) => ellDist(e, p).d <= Math.max(3, 0.35 * e.b)).length,
-          pure = ins.length / Math.max(1, nearN),
-          // многоугольник со скруглёнными углами (маленькая коробка) — не эллипс: его точки лежат на прямых
-          // длиной с сам эллипс
-          segs = (opt.lines || []).filter((l) => l.len >= Math.max(0.8 * e.a, 18) && Math.hypot(l.c[0] - e.c[0], l.c[1] - e.c[1]) < 2 * e.a + l.len),
-          onSeg = segs.length
-            ? ins.filter((p) =>
-                segs.some((l) => {
-                  let t = (p[0] - l.c[0]) * l.d[0] + (p[1] - l.c[1]) * l.d[1];
-                  return t >= l.t0 - 1 && t <= l.t1 + 1 && Math.abs((p[0] - l.c[0]) * l.d[1] - (p[1] - l.c[1]) * l.d[0]) < Math.max(4, 0.1 * e.b, 2 * (l.rms || 0) + 2);
-                }),
-              ).length / Math.max(1, ins.length)
-            : 0,
-          // набросок кольца — несколько петель рядом, поэтому при почти полной дуге «чистота» ниже
-          ok = !(cover < (opt.minCover || 160) || (cover < 220 && (pure < 0.75 || dens < 0.5)) || e.b < minR || e.b / e.a < 0.12 || e.a > 0.2 * diag || dens < 0.3 || pure < (cover >= 220 ? 0.6 : 0.7) || onSeg > 0.85 || ins.length < 12);
-        opt.log && opt.log.push({ c: e.c.map(Math.round), a: +e.a.toFixed(1), b: +e.b.toFixed(1), n: ins.length, cover, dens: +dens.toFixed(2), pure: +pure.toFixed(2), onSeg: +onSeg.toFixed(2), ok });
-        return ok ? { ...e, n: ins.length, cover, pts: ins } : null;
-      };
-      for (let round = 0; round < 6 && rest.length >= 14; round++) {
-        // кандидаты: выборка рядом со случайной точкой (в куче бывают и прямые, и несколько эллипсов)
-        let cands = [];
-        for (let it = 0; it < 420; it++) {
-          let p0 = rest[Math.floor(rnd() * rest.length)],
-            R = [0.02, 0.035, 0.05, 0.08, 0.12][it % 5] * diag,
-            loc = rest.filter((p) => Math.abs(p[0] - p0[0]) < R && Math.abs(p[1] - p0[1]) < R);
-          if (loc.length < 8) continue;
-          let sample = [p0];
-          for (let k = 0; k < 5; k++) sample.push(loc[Math.floor(rnd() * loc.length)]);
-          let e = fitEllipse(sample);
-          if (!e || e.b < minR * 0.5 || e.a > 0.2 * diag || e.b / e.a < 0.12) continue;
-          let tol = Math.max(1.6, 0.035 * (e.a + e.b)),
-            n = 0;
-          for (let p of rest) ellDist(e, p).d <= tol && n++;
-          n >= 12 && cands.push({ e, n });
-        }
-        // лучшие разные кандидаты по очереди; точки забирает только принятый
-        cands.sort((x, y) => y.n - x.n);
-        let tried = [],
-          got = null;
-        for (let c of cands) {
-          if (tried.length >= 15) break;
-          if (tried.some((f) => Math.hypot(c.e.c[0] - f.c[0], c.e.c[1] - f.c[1]) < 0.25 * f.a && Math.abs(c.e.a - f.a) < 0.3 * f.a)) continue;
-          tried.push(c.e);
-          if ((got = judge(c.e, rest))) break;
-        }
-        if (!got) break;
-        out.push(got);
-        let insSet = new Set(got.pts);
-        rest = rest.filter((p) => !insSet.has(p));
+    return { W, H, f: 1, ox: ox - 0.5, oy: oy - 0.5, data };
+  }
+  // Оценка эллипса по туши: какая доля контура покрыта штрихом, который идёт вдоль эллипса
+  // (не поперёк), и не лежит на прямой длиной с полуось эллипса и больше.
+  function ellScorer(ink, lines) {
+    let { W, H, f, D } = ink,
+      ox = ink.ox || 0,
+      oy = ink.oy || 0,
+      cellOf = (p) => {
+        let x = Math.round((p[0] - ox) / f - 0.5),
+          y = Math.round((p[1] - oy) / f - 0.5);
+        return x < 0 || y < 0 || x >= W || y >= H ? -1 : y * W + x;
+      },
+      along = (i, tg) => {
+        let a = ink.Jxx[i],
+          b = ink.Jxy[i],
+          cc = ink.Jyy[i],
+          tr = a + cc;
+        if (tr < 1e-6) return !1;
+        // слабая согласованность — пересечение линий или клякса
+        if (Math.sqrt((a - cc) * (a - cc) + 4 * b * b) / tr < 0.25) return !1;
+        let th = 0.5 * Math.atan2(2 * b, a - cc);
+        return Math.abs(Math.cos(th) * tg[0] + Math.sin(th) * tg[1]) < 0.5;
+      },
+      // карта: длина самой длинной прямой в пределах 2,5 от клетки (точка контура на прямой длиной
+      // с полуось эллипса — довод за прямую, а не за эллипс)
+      lineLen = new Float32Array(W * H);
+    for (let l of lines) {
+      if (l.len < 8) continue;
+      let n = Math.ceil(l.len / (0.7 * f));
+      for (let i = 0; i <= n; i++) {
+        let px = l.a[0] + ((l.b[0] - l.a[0]) * i) / n,
+          py = l.a[1] + ((l.b[1] - l.a[1]) * i) / n,
+          cx = Math.round((px - ox) / f - 0.5),
+          cy = Math.round((py - oy) / f - 0.5),
+          r = Math.ceil(2.5 / f);
+        for (let dy = -r; dy <= r; dy++)
+          for (let dx = -r; dx <= r; dx++) {
+            let x = cx + dx,
+              y = cy + dy;
+            x >= 0 && y >= 0 && x < W && y < H && dx * dx + dy * dy <= r * r && lineLen[y * W + x] < l.len && (lineLen[y * W + x] = l.len);
+          }
       }
     }
-    // одинаковые эллипсы (обводка, несколько петель наброска) — один
-    out.sort((a, b) => b.n - a.n);
-    let res = [];
-    for (let e of out) {
-      let dup = res.find((f) => Math.hypot(e.c[0] - f.c[0], e.c[1] - f.c[1]) < 0.3 * f.a && Math.abs(e.a - f.a) < 0.3 * f.a && Math.abs(e.b - f.b) < 0.35 * f.a);
-      dup ? (dup.n += e.n, dup.pts.push(...e.pts), (dup.loops = (dup.loops || 1) + 1)) : res.push(e);
+    // кусок дуги эллипса бывает почти прямым, но не длиннее ~1,6 полуоси
+    let onLine = (k, a) => lineLen[k] >= Math.max(8, 1.6 * a);
+    return (e, n = 72) => {
+      let tol = Math.max(2.2, 0.06 * e.b + 1),
+        c = Math.cos(e.ang),
+        s = Math.sin(e.ang),
+        good = 0,
+        runs = [];
+      for (let i = 0; i < n; i++) {
+        let t = (i / n) * 2 * Math.PI,
+          u = e.a * Math.cos(t),
+          v = e.b * Math.sin(t),
+          p = [e.c[0] + u * c - v * s, e.c[1] + u * s + v * c],
+          du = -e.a * Math.sin(t),
+          dv = e.b * Math.cos(t),
+          tg = bt([du * c - dv * s, du * s + dv * c]),
+          k = cellOf(p),
+          h = k >= 0 && D[k] * f <= tol && along(k, tg) && !onLine(k, e.a);
+        h && good++, runs.push(h);
+      }
+      let gap = 0,
+        cur = 0;
+      for (let k = 0; k < 2 * n; k++) runs[k % n] ? (cur = 0) : (gap = Math.max(gap, ++cur));
+      return { curve: good / n, gap: Math.min(gap, n) / n };
+    };
+  }
+  // Цилиндры: две почти параллельные линии одной точки схода — его стороны. Эллипсы (торцы и соосные
+  // кольца) ищем только на их средней линии, короткой осью на точку схода. Так набросок кольца из
+  // нескольких петель находится, а в густой штриховке не появляются случайные эллипсы.
+  function cylinderEllipses(lines, vps, ink, rawLines, diag) {
+    if (!ink || !ink.Jxx) return [];
+    let score = ellScorer(ink, rawLines),
+      cand = lines.filter((l) => l.vp >= 0 && (l.state === "ok" || l.state === "err" || l.state === "warn") && l.len >= 12),
+      dirTo = (P, p) => (P.pt ? bt([P.pt[0] - p[0], P.pt[1] - p[1]]) : P.dir),
+      found = [],
+      pairs = [];
+    for (let x = 0; x < cand.length; x++)
+      for (let y = x + 1; y < cand.length; y++) cand[x].vp === cand[y].vp && pairs.push([cand[x], cand[y]]);
+    pairs.sort((p, q) => Math.min(q[0].len, q[1].len) - Math.min(p[0].len, p[1].len));
+    let tried = 0;
+    for (let [A, B] of pairs) {
+      {
+        let dA = bt([A.b[0] - A.a[0], A.b[1] - A.a[1]]),
+          dB = bt([B.b[0] - B.a[0], B.b[1] - B.a[1]]);
+        if (F(dA, dB) > 10) continue;
+        let mA = [(A.a[0] + A.b[0]) / 2, (A.a[1] + A.b[1]) / 2],
+          mB = [(B.a[0] + B.b[0]) / 2, (B.a[1] + B.b[1]) / 2],
+          m = [(mA[0] + mB[0]) / 2, (mA[1] + mB[1]) / 2],
+          u = dirTo(vps[A.vp], m),
+          nrm = [-u[1], u[0]],
+          d = Math.abs((mB[0] - mA[0]) * nrm[0] + (mB[1] - mA[1]) * nrm[1]);
+        // стороны цилиндра: обе длиннее его ширины, ширина — не больше 8% рисунка
+        if (d < 5 || d > 0.08 * diag || Math.min(A.len, B.len) < 1.2 * d) continue;
+        if (++tried > 30) break;
+        let ts = [A.a, A.b, B.a, B.b].map((p) => (p[0] - m[0]) * u[0] + (p[1] - m[1]) * u[1]),
+          tA = [ts[0], ts[1]].sort((p, q) => p - q),
+          tB = [ts[2], ts[3]].sort((p, q) => p - q),
+          ov = Math.min(tA[1], tB[1]) - Math.max(tA[0], tB[0]);
+        if (ov < 0.3 * Math.min(A.len, B.len)) continue;
+        // средняя линия: смещение середины поперёк оси
+        let mid = (((mA[0] + mB[0]) / 2 - m[0]) * nrm[0] + ((mA[1] + mB[1]) / 2 - m[1]) * nrm[1]),
+          t0 = Math.min(...ts) - 1.2 * d,
+          t1 = Math.max(...ts) + 1.2 * d,
+          base = Math.atan2(u[1], u[0]) + Math.PI / 2,
+          best = [];
+        // грубый перебор: положение на оси, размер, сплюснутость, небольшой поворот
+        for (let t = t0; t <= t1; t += Math.max(1.5, 0.2 * d))
+          for (let ka of [0.45, 0.53, 0.62, 0.8, 1.05, 1.35, 1.75, 2.3, 3])
+            for (let r = 0.25; r <= 0.86; r += 0.12) {
+              let a = ka * d,
+                e = { c: [m[0] + u[0] * t + nrm[0] * mid, m[1] + u[1] * t + nrm[1] * mid], a, b: r * a, ang: base };
+              if (e.b < 2.5) continue;
+              // сначала грубо по 24 точкам контура, полностью — только у перспективных
+              if (score(e, 24).curve < 0.33) continue;
+              let sc = score(e);
+              sc.curve >= 0.42 && best.push({ e, ...sc });
+            }
+        best.sort((p, q) => q.curve - p.curve);
+        for (let bc of best.slice(0, 6)) {
+          // уточнение: мелкие шаги вокруг лучшего
+          let e = bc.e,
+            sc = bc;
+          for (let it = 0; it < 3; it++)
+            for (let [dc, da, dr, dg] of [
+              [1, 0, 0, 0],
+              [-1, 0, 0, 0],
+              [0, 1, 0, 0],
+              [0, -1, 0, 0],
+              [0, 0, 1, 0],
+              [0, 0, -1, 0],
+              [0, 0, 0, 1],
+              [0, 0, 0, -1],
+            ]) {
+              let e2 = {
+                  c: [e.c[0] + u[0] * dc * 0.06 * d, e.c[1] + u[1] * dc * 0.06 * d],
+                  a: e.a * (1 + 0.05 * da),
+                  b: Math.min(e.a * (1 + 0.05 * da) * 0.95, e.b * (1 + 0.06 * dr)),
+                  ang: e.ang + (dg * 4 * Math.PI) / 180,
+                },
+                s2 = score(e2);
+              s2.curve > sc.curve && ((e = e2), (sc = { ...s2 }));
+            }
+          if (sc.curve < 0.6 || sc.gap > 0.35) continue;
+          // торец (полуось ~ половина ширины): обе стороны цилиндра кончаются у его контура;
+          // соосное кольцо пошире — нарисовано почти целиком
+          if (e.a < 0.68 * d) {
+            let touch = (L0) => Math.min(ellDist(e, L0.a).d, ellDist(e, L0.b).d) <= Math.max(3, 0.6 * e.b);
+            if (!touch(A) || !touch(B) || sc.curve < 0.62) continue;
+          } else if (sc.curve < 0.75) continue;
+          // поворот: пробуем повернуть эллипс — если повёрнутый ложится на тушь заметно лучше, так и нарисовано
+          for (let g = -36; g <= 36; g += 4) {
+            if (!g) continue;
+            for (let dr of [0.9, 1, 1.1]) {
+              let e2 = { c: e.c, a: e.a, b: Math.min(0.95 * e.a, e.b * dr), ang: base + (g * Math.PI) / 180 },
+                s2 = score(e2);
+              s2.curve > sc.curve && ((e = e2), (sc = s2));
+            }
+          }
+          // поворот относительно правильного (короткая ось на точку схода)
+          let dev = ((((e.ang - base) * 180) / Math.PI) % 180 + 270) % 180 - 90;
+          found.push({ c: e.c, a: e.a, b: e.b, ang: e.ang, base, vp: A.vp, sides: [A.id, B.id], curve: sc.curve, gap: sc.gap, dev, curve0: score({ ...e, ang: base }).curve });
+        }
+      }
     }
-    return res;
+    // одинаковые находки (разные пары сторон, соседние шаги) — одна, лучшая
+    found.sort((p, q) => q.curve - p.curve);
+    let out = [];
+    for (let e of found)
+      out.some((o) => Math.hypot(o.c[0] - e.c[0], o.c[1] - e.c[1]) < 0.5 * o.a && Math.abs(o.a - e.a) < 0.35 * o.a) || out.push(e);
+    return out;
   }
   // ---------- Проверка рисунка целиком ----------
   // Любые прямые: находим общие точки схода (перебор пар линий и уточнение), горизонт и третью точку,
@@ -3522,7 +3645,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       raw0 = m.length ? Tt(m, { tolPerp: Math.max(3, 0.004 * bb0.diag), minLen: opt.minLen === 0 ? undefined : opt.minLen ?? 8 }) : [],
       // эллипсы: по скелету картинки (если есть) или по точкам изогнутых штрихов; точки на длинных прямых не в счёт
       dA = bbA.diag || 1,
-      longL = raw0.filter((l) => l.len >= Math.max(16, 0.028 * dA)),
+      longL = raw0.filter((l) => l.len >= Math.max(40, 0.1 * dA)),
       nearLine = (p) =>
         longL.some((l) => {
           let t = (p[0] - l.c[0]) * l.d[0] + (p[1] - l.c[1]) * l.d[1];
@@ -3533,12 +3656,21 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       // а дуги, которые распознавание порезало на короткие кусочки, остаются.
       ePts = (opt.skel || strokes.flatMap((st) => (st.pts && st.pts.length >= 2 ? ae(st.pts, 1.5) : [])))
         .filter((p) => !nearLine(p)),
-      ells = opt.ellipses === !1 ? [] : [...strokeEll, ...findEllipses(ePts, dA, { lines: raw0, log: opt.debug && (opt.debug.elog = []) }).filter((e) => !strokeEll.some((f) => Math.hypot(e.c[0] - f.c[0], e.c[1] - f.c[1]) < 0.3 * f.a && Math.abs(e.a - f.a) < 0.3 * f.a))],
-      _dbg = opt.debug && (opt.debug.ePts = ePts),
-      onEll = (p, es = ells) => es.some((e) => ellDist(e, p).d <= Math.max(2.5, 0.06 * (e.a + e.b))),
-      // линии, которые лежат на эллипсе, — его куски, а не рёбра (длинная прямая куском дуги не бывает)
+      inkM = opt.ellipses === !1 ? null : inkDistance(opt.ink || strokeInk(strokes) || { W: 1, H: 1, f: 1, data: new Uint8Array(1) }),
+      // эллипсы, отмеченные вручную (5+ точек по контуру): им доверяем, как эллипсу одним штрихом
+      userEll = (opt.userEll || [])
+        .map((P, k) => {
+          let e = P && P.length >= 5 && fitEllipse(P);
+          return e && e.a < 2 * dA ? { ...e, cover: 360, n: P.length, pts: P, user: k + 1 } : null;
+        })
+        .filter(Boolean),
+      ells = opt.ellipses === !1 ? userEll : [...strokeEll, ...userEll],
+      _dbg = opt.debug && ((opt.debug.ePts = ePts), (opt.debug.inkM = inkM), (opt.debug.raw0 = raw0)),
+      onEll = (p, es = ells) => es.some((e) => ellDist(e, p).d <= Math.max(2.5, 0.08 * (e.a + e.b))),
+      // линии, которые лежат на эллипсе, — его куски, а не рёбра (бок узкого эллипса почти прямой,
+      // но длиннее 1,6 большой полуоси кусок дуги не бывает)
       raw = raw0.filter((l) => {
-        let es = ells.filter((e) => l.len < 0.7 * e.a),
+        let es = ells.filter((e) => l.len < 1.6 * e.a),
           k = 0;
         if (!es.length) return !0;
         for (let i = 0; i <= 8; i++) onEll([l.a[0] + ((l.b[0] - l.a[0]) * i) / 8, l.a[1] + ((l.b[1] - l.a[1]) * i) / 8], es) && k++;
@@ -3659,6 +3791,11 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
             pool = pool.filter((i) => i !== ins[0]);
             continue;
           }
+          // несколько коротких линий с разных концов большого предмета случайно сходятся где угодно
+          if (ins.length < 5 && ins.reduce((g, i) => g + L[i].len, 0) / ins.length < 2.2 * minLen) {
+            pool = pool.filter((i) => !ins.includes(i));
+            continue;
+          }
           out.push({ v, ids: ins }), (pool = pool.filter((i) => !ins.includes(i)));
         }
         return out;
@@ -3694,7 +3831,9 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
     // линии без своей точки (одиночки, мелкие предметы) — к любой подходящей
     let has = new Set(vps.flatMap((P) => P.ids)),
       rest = used.filter((i) => !has.has(i));
-    vps.push(...detect(rest));
+    // по линиям без своего предмета — только весомые группы: короткие линии из разных концов рисунка
+    // случайно сходятся где угодно
+    vps.push(...detect(rest.filter((i) => L[i].len >= 1.5 * minLen)).filter((P) => P.ids.reduce((g, i) => g + L[i].len, 0) >= 0.2 * diag));
     vps.forEach((P) => (P.comps = new Set(P.ids.map((i) => compOf[i]))));
     // Точка схода для линии: сначала свои — в них сходятся ещё хотя бы две линии того же предмета.
     // Чужая точка подходит, только если ни одно направление своего предмета не близко (≤10°):
@@ -3823,8 +3962,10 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
         P.kind = "off";
         // точка посреди рисунка — скорее наклонное направление (скос, рукоять, крыша),
         // чем неточно нарисованные горизонтальные линии: это заметка, а не ошибка
-        // (внутри рамки своих же линий: у горизонтальных рёбер, уходящих вглубь, так не бывает)
-        let fb = N(P.ids.flatMap((i) => [L[i].a, L[i].b])),
+        // (внутри рамки своего же предмета: у горизонтальных рёбер, уходящих вглубь, так не бывает)
+        // (рамка предмета — всех линий тех предметов, к которым относятся линии группы)
+        let cs = new Set(P.ids.map((i) => compOf[i])),
+          fb = N(L.filter((l) => l.use && cs.has(compOf[l.id])).flatMap((l) => [l.a, l.b])),
           mg = 0.05 * fb.diag,
           inside = P.pt && P.pt[0] > fb.x0 - mg && P.pt[0] < fb.x1 + mg && P.pt[1] > fb.y0 - mg && P.pt[1] < fb.y1 + mg,
           // или почти прямо над / под рисунком, вне его рамки: так сходятся наклонные линии (рукоять, скос),
@@ -3992,6 +4133,37 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
     // Эллипсы — основания цилиндров. Короткая ось эллипса идёт вдоль оси цилиндра, то есть на точку схода
     // этой оси. Ось узнаём по сторонам цилиндра (линиям, которые касаются эллипса и идут вдоль короткой оси),
     // а если сторон нет — по ближайшей точке схода.
+    // цилиндры по сторонам: торцы и соосные кольца на средней линии пары сторон
+    let tc = zt(),
+      cylE = opt.ellipses === !1 ? [] : cylinderEllipses(lines, res.vps, inkM, raw0, dA);
+    opt.debug && (opt.debug.cylMs = zt() - tc);
+    // линии, которые лежат на этих эллипсах, — их куски (бок узкого эллипса распознаётся как прямая)
+    for (let l of lines) {
+      let es = cylE.filter((e) => l.len < 1.6 * e.a && !e.sides.includes(l.id));
+      if (!es.length) continue;
+      let k = 0;
+      for (let i = 0; i <= 8; i++) onEll([l.a[0] + ((l.b[0] - l.a[0]) * i) / 8, l.a[1] + ((l.b[1] - l.a[1]) * i) / 8], es) && k++;
+      k >= 6 && (l.state = "ell");
+    }
+    let cylOut = cylE.map((e) => {
+      let ratio = e.b / e.a,
+        dev = Math.abs(e.dev),
+        rot = ratio <= 0.85 && dev >= 18 && e.curve - e.curve0 >= 0.12;
+      return {
+        c: e.c,
+        a: e.a,
+        b: e.b,
+        ang: e.ang,
+        cover: Math.round(e.curve * 360),
+        vp: e.vp,
+        by: "sides",
+        sides: e.sides,
+        dev,
+        tol: 18,
+        state: ratio > 0.85 ? "round" : rot ? "err" : "ok",
+        fixAng: rot ? e.base : void 0,
+      };
+    });
     res.ellipses = ells.map((e, i) => {
       let mAx = [-Math.sin(e.ang), Math.cos(e.ang)],
         ratio = e.b / e.a,
@@ -4002,8 +4174,8 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       for (let l of lines) {
         if (l.vp < 0 || !(l.state === "ok" || l.state === "err" || l.state === "warn")) continue;
         let d = bt([l.b[0] - l.a[0], l.b[1] - l.a[1]]);
-        if (acute(d, mAx) > 25) continue;
-        if (Math.min(ellDist(e, l.a).d, ellDist(e, l.b).d) > Math.max(4, 0.3 * e.b)) continue;
+        if (acute(d, mAx) > (e.user ? 40 : 25)) continue;
+        if (Math.min(ellDist(e, l.a).d, ellDist(e, l.b).d) > (e.user ? Math.max(6, 0.6 * e.b) : Math.max(4, 0.3 * e.b))) continue;
         vote.set(l.vp, (vote.get(l.vp) || 0) + l.len), sides.push(l.id);
       }
       let k = -1,
@@ -4011,14 +4183,14 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       for (let [v, w] of vote) (k < 0 || w > vote.get(k)) && (k = v);
       k >= 0 && (by = "sides");
       if (k < 0) {
-        let bd = 20;
+        let bd = e.user ? 35 : 20;
         res.vps.forEach((P, j) => {
           let d = acute(mAx, dirTo(P));
           d < bd && ((bd = d), (k = j));
         });
         k >= 0 && (by = "near");
       }
-      let out = { i, c: e.c, a: e.a, b: e.b, ang: e.ang, cover: e.cover, loops: e.loops || 1, vp: k, by, sides: sides.filter((id) => lines[id].vp === k), state: "free" };
+      let out = { i, c: e.c, a: e.a, b: e.b, ang: e.ang, cover: e.cover, loops: e.loops || 1, vp: k, by, sides: sides.filter((id) => lines[id].vp === k), state: "free", user: e.user };
       // половинка эллипса без сторон цилиндра — просто кривая (скоба, дуга), не основание цилиндра
       if (e.cover < 180 && by !== "sides") return null;
       if (k < 0) return out;
@@ -4035,13 +4207,14 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       out.state === "err" && (out.fixAng = Math.atan2(to[1], to[0]) + Math.PI / 2);
       return out;
     });
-    res.ellipses = res.ellipses.filter(Boolean).map((e, i) => ((e.i = i), e));
+    res.ellipses = [...res.ellipses.filter(Boolean), ...cylOut].map((e, i) => ((e.i = i), e));
     let badE = res.ellipses.filter((e) => e.state === "err");
     badE.forEach((e) =>
       res.issues.push({
-        sev: 2,
+        // чуть сверх допуска — заметка (в стороне от центра взгляда эллипс и сам чуть повёрнут), дальше — ошибка
+        sev: e.dev > e.tol + 8 ? 2 : 1,
         kind: "ellipse",
-        title: `Эллипс повёрнут на ${Math.round(e.dev)}°`,
+        title: `Эллипс${e.user ? ` ${e.user}` : ""} повёрнут на ${Math.round(e.dev)}°`,
         text: `Короткая ось эллипса (основания цилиндра) должна идти вдоль оси цилиндра — в точку схода ТС ${e.vp + 1}${e.by === "sides" ? ", куда идут его стороны" : ""}. Зелёный пунктир — эллипс, повёрнутый как надо.`,
         lines: e.sides,
         vps: [e.vp],
@@ -4068,7 +4241,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       });
     res.vps.length || res.issues.push({ sev: 1, kind: "novp", title: "Не нашёл точек схода", text: "Для проверки нужно хотя бы три линии одного направления. Нарисуй крупнее или убери лишнее (штриховку, текст)." });
     res.lines = lines;
-    let useLen = lines.filter((l) => l.state !== "short").reduce((g, l) => g + l.len, 0) || 1,
+    let useLen = lines.filter((l) => l.state !== "short" && l.state !== "ell").reduce((g, l) => g + l.len, 0) || 1,
       okLen = lines.filter((l) => l.state === "ok").reduce((g, l) => g + l.len, 0),
       errLen = errs.reduce((g, l) => g + l.len, 0),
       warnLen = warns.reduce((g, l) => g + l.len, 0);
@@ -4085,7 +4258,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       ellErr: res.ellipses.filter((e) => e.state === "err").length,
     };
     // балл: доля длины линий без ошибок, минус точки схода не на горизонте и перекос
-    let pen = res.issues.reduce((g, i) => g + (i.kind === "offhor" ? (i.sev === 2 ? 10 : 4) : i.kind === "vert3" ? 12 : i.kind === "lens" ? 4 : i.kind === "ellipse" ? 6 : 0), 0);
+    let pen = res.issues.reduce((g, i) => g + (i.kind === "offhor" ? (i.sev === 2 ? 10 : 4) : i.kind === "vert3" ? 12 : i.kind === "lens" ? 4 : i.kind === "ellipse" ? (i.sev === 2 ? 6 : 2) : 0), 0);
     res.score = res.vps.length ? Math.max(0, Math.round(100 * (1 - (errLen + 0.25 * warnLen) / useLen) - pen)) : null;
     opt.boxes !== !1 && wholeBoxes(strokes, opt, res, raw.length);
     return (res.ms = zt() - t0), res;
@@ -4118,7 +4291,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       b = n % 100;
     return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
   }
-  self.__internals = { diag: Kt, buildGraph: Dt, cutCandidates, analyzeSegs, parseQuality, analyze: te, segment: Ft, mergeLines: Tt, fit: H, fitConstrained: Zt, analyzeWhole, fitEllipse, findEllipses };
+  self.__internals = { diag: Kt, buildGraph: Dt, cutCandidates, analyzeSegs, parseQuality, analyze: te, segment: Ft, mergeLines: Tt, fit: H, fitConstrained: Zt, analyzeWhole, fitEllipse, cylinderEllipses, inkDistance, ellScorer };
   self.onmessage = (t) => {
     let { id: e, strokes: n, opt: r, truth: a } = t.data;
     try {
@@ -4884,6 +5057,8 @@ var Vectorize = (() => {
     for (let x = 0; x < W; x++) (mk[x] = 0), (mk[(H - 1) * W + x] = 0);
     for (let y = 0; y < H; y++) (mk[y * W] = 0), (mk[y * W + W - 1] = 0);
     const dt = distance(mk, W, H);
+    // маска туши до утончения (для поиска эллипсов на рисунке целиком): сетка W×H, клетка — f пикселей
+    const ink = opt.ink ? { W, H, f, data: mk.slice() } : null;
     thin(mk, W, H);
     // скелет целиком (для поиска эллипсов на рисунке целиком): точки в координатах картинки
     let skel = null;
@@ -4956,7 +5131,7 @@ var Vectorize = (() => {
     }
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     for (const s of strokes) for (const p of s) (x0 = Math.min(x0, p[0])), (y0 = Math.min(y0, p[1])), (x1 = Math.max(x1, p[0])), (y1 = Math.max(y1, p[1]));
-    return { strokes, cut, bbox: [x0, y0, x1, y1], strokeWidth: sw * f, inverted, threshold: T, scale: f, skel };
+    return { strokes, cut, bbox: [x0, y0, x1, y1], strokeWidth: sw * f, inverted, threshold: T, scale: f, skel, ink };
   }
 
   // Размещение на листе: рисунок по центру, с полями. Возвращает штрихи в координатах листа и рамку картинки.
@@ -10161,6 +10336,11 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     }
   };
 
+  const saveUE = (d) => {
+    try {
+      localStorage.setItem(KEY + ".ue", JSON.stringify(d.userEll || []));
+    } catch {}
+  };
   let ref = null, // { cv, w, h }
     drw = null, // { cv, w, h, strokes, demo }
     res = null,
@@ -10168,7 +10348,8 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     busy = !1,
     jobId = 0,
     msg = "",
-    sel = null; // подсветка: { lines: Set, vps: Set, box }
+    sel = null, // подсветка: { lines: Set, vps: Set, box }
+    marking = null; // точки эллипса, который сейчас отмечают
 
   // ---------- картинки ----------
   async function loadBitmap(blob) {
@@ -10214,7 +10395,13 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     } else (S.slot = "drw"), save(), await setDrawing(cv, !0);
   }
   async function setDrawing(cv, persist, demo) {
-    const d = (drw = { cv, w: cv.width, h: cv.height, strokes: [], demo: !!demo });
+    const d = (drw = { cv, w: cv.width, h: cv.height, strokes: [], demo: !!demo, userEll: [] });
+    marking = null;
+    if (!persist && !demo)
+      try {
+        d.userEll = JSON.parse(localStorage.getItem(KEY + ".ue") || "[]");
+      } catch {}
+    persist && saveUE(d);
     (res = null), (sel = null), (pending = !1), jobId++;
     persist && saveImg("drw", cv);
     status("Распознаю линии на рисунке…"), ui(), fit(), draw(), report();
@@ -10223,7 +10410,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     let v;
     try {
       const data = cv.getContext("2d", { willReadFrequently: !0 }).getImageData(0, 0, cv.width, cv.height);
-      v = Vectorize.vectorize(data, { keepEdge: !0, maxEdges: 3000, skeleton: !0 });
+      v = Vectorize.vectorize(data, { keepEdge: !0, maxEdges: 3000, skeleton: !0, ink: !0 });
     } catch (e) {
       return status("Не получилось распознать картинку: " + ((e && e.message) || e), !0);
     }
@@ -10239,11 +10426,12 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     drw.strokes = v.strokes.map((pts) => ({ pts, hidden: !1 }));
     // скелет картинки — для поиска эллипсов (наброски колец распознавание режет на мелкие куски)
     drw.skel = v.skel;
+    drw.ink = v.ink;
     drw.strokeWidth = v.strokeWidth;
     analyze();
   }
   function clearSlot(slot) {
-    slot === "ref" ? (ref = null) : ((drw = null), (res = null), (sel = null), jobId++);
+    slot === "ref" ? (ref = null) : ((drw = null), (res = null), (sel = null), (marking = null), saveUE({ userEll: [] }), markUI(), jobId++);
     saveImg(slot, null), (S.slot = slot), save(), status(""), ui(), fit(), draw(), report();
   }
 
@@ -10290,7 +10478,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
   }
   function analyze() {
     if (!drw || !drw.strokes.length) return;
-    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h, skel: drw.skel } };
+    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h, skel: drw.skel, ink: drw.ink, userEll: drw.userEll } };
     (lastJob = job), (busy = !0), (pending = !0), status("Ищу точки схода и горизонт…"), report();
     const w = getWorker();
     w ? w.postMessage(job) : runLocal(job);
@@ -10300,7 +10488,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     if (m.error) return console.error(m.error), (busy = pending = !1), status("Ошибка анализа", !0);
     (res = m.result), (pending = !!m.partial), (busy = !1);
     status(m.partial ? "Разбираю коробки по отдельности…" : `${res.lines.length} линий · ${Math.round(res.ms + (res.boxMs || 0))} мс`);
-    userView || fit(), report(), draw();
+    userView || fit(), report(), markUI(), draw();
   }
 
   // ---------- вид ----------
@@ -10413,6 +10601,12 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
       ctx.globalCompositeOperation = "source-over";
       over || ((ctx.strokeStyle = col.line), (ctx.lineWidth = px(1)), ctx.strokeRect(0, 0, drw.w, drw.h));
     }
+    // эллипс, который сейчас отмечают: точки и ломаная
+    if (marking && marking.length) {
+      ctx.beginPath(), marking.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+      (ctx.strokeStyle = col.answer), (ctx.lineWidth = px(1.5)), ctx.setLineDash([4, 3].map(px)), ctx.stroke(), ctx.setLineDash([]);
+      for (const p of marking) ctx.beginPath(), ctx.arc(p[0], p[1], px(4), 0, 7), (ctx.fillStyle = col.answer), ctx.fill();
+    }
     if (!res || !drw) return;
     // рядом с референсом разметка рисунка на референс не заходит
     ctx.save();
@@ -10482,6 +10676,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
           seg([e.c[0] - m[0] * e.b * 1.4, e.c[1] - m[1] * e.b * 1.4], [e.c[0] + m[0] * e.b * 1.4, e.c[1] + m[1] * e.b * 1.4], c, 1.4, [3, 3]);
           P.pt ? seg(e.c, P.pt, c, 1, [6, 5], 0.45) : seg(e.c, [e.c[0] + P.dir[0] * big, e.c[1] + P.dir[1] * big], c, 1, [6, 5], 0.45);
         }
+        if (e.user && on) (ctx.fillStyle = c), (ctx.font = `700 ${px(12)}px system-ui, sans-serif`), ctx.fillText(`эллипс ${e.user}`, e.c[0] + e.a * 0.2, e.c[1] - e.b - px(6));
         if (S.show.fix && e.state === "err" && on) {
           ctx.beginPath(), ctx.ellipse(e.c[0], e.c[1], e.a, e.b, e.fixAng, 0, 2 * Math.PI);
           (ctx.strokeStyle = col.answer), (ctx.lineWidth = px(2.2)), ctx.setLineDash([7, 5].map(px)), ctx.stroke(), ctx.setLineDash([]);
@@ -10568,6 +10763,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
         <li>${esc(persp)}${horTxt ? " · " + esc(horTxt) : ""}</li>
         ${st.ell ? `<li><i style="background:${col.muted};border-radius:50%"></i>эллипсы (основания цилиндров): ${st.ell}${st.ellErr ? `, повёрнуты неверно: ${st.ellErr}` : st.ellOk ? `, верно повёрнуты: ${st.ellOk}` : ""}</li>` : ""}
         ${st.short ? `<li>коротких штрихов (тонко): ${st.short}</li>` : ""}
+        ${(res.ellipses || []).some((e) => e.user) ? `<li>отмечено эллипсов вручную: ${res.ellipses.filter((e) => e.user).length}</li>` : ""}
         ${res.curves ? `<li>другие кривые (дуги, скобы) не проверяю: ${res.curves}</li>` : ""}
       </ul>${drw.demo ? `<p class="small">Это пример: в нём одно ребро нарочно идёт мимо точки схода.</p>` : ""}`;
     const iss = res.issues;
@@ -10668,6 +10864,26 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
   document.querySelectorAll("#wholeTab [data-wv]").forEach((b) => (b.onclick = () => ((S.view = b.dataset.wv), save(), ui(), fit(), draw())));
   $("whAlpha").oninput = (e) => ((S.alpha = +e.target.value), save(), draw());
   $("whAlign").onclick = () => ((S.refT = { dx: 0, dy: 0, k: 1 }), save(), draw());
+  // отметка эллипса вручную
+  const markUI = () => {
+    $("whMark").setAttribute("aria-pressed", !!marking);
+    $("whMarkDone").hidden = !(marking && marking.length >= 5);
+    $("whMarkClr").hidden = !(drw && drw.userEll && drw.userEll.length);
+    cv.classList.toggle("mark", !!marking);
+  };
+  const markStart = () => {
+    if (!drw) return status("Сначала вставь свой рисунок.");
+    marking = marking ? null : [];
+    markUI(), draw();
+    marking && status("Щёлкни 5 и больше точек по контуру эллипса, потом Enter или «Готово». Esc — отмена.");
+  };
+  const markDone = () => {
+    if (!marking || marking.length < 5) return status("Нужно хотя бы 5 точек по контуру эллипса.");
+    drw.userEll.push(marking.map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10])), (marking = null), saveUE(drw), markUI(), analyze();
+  };
+  $("whMark").onclick = markStart;
+  $("whMarkDone").onclick = markDone;
+  $("whMarkClr").onclick = () => drw && ((drw.userEll = []), saveUE(drw), markUI(), analyze());
   const toggle = (k) => ((S.show[k] = !S.show[k]), save(), ui(), draw());
   $("whLVp").onclick = () => toggle("vp");
   $("whLHor").onclick = () => toggle("hor");
@@ -10734,6 +10950,12 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     draw();
   });
   const end = (e) => {
+    if (drag && !drag.moved && marking) {
+      marking.push(toPage(e)), markUI(), draw();
+      marking.length >= 5 && status(`Точек: ${marking.length}. Enter или «Готово» — подогнать эллипс; можно добавить ещё.`);
+      drag = null;
+      return;
+    }
     if (drag && !drag.moved && res) {
       const l = pickLine(toPage(e));
       l ? setSel({ lines: new Set([l.id]), vps: new Set(l.vp >= 0 ? [l.vp] : []) }) : sel && setSel(null);
@@ -10769,7 +10991,9 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     else if (k === "l" || k === "д") toggle("lines");
     else if (k === "b" || k === "и") toggle("boxes");
     else if (k === " ") toggle("fix");
-    else if (k === "escape") setSel(null);
+    else if (k === "e" || k === "у") markStart();
+    else if (k === "enter" && marking) markDone();
+    else if (k === "escape") marking ? ((marking = null), markUI(), draw(), status("")) : setSel(null);
     else return;
     e.preventDefault();
   });
@@ -10818,7 +11042,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     d ? await setDrawing(d, !1) : (resize(), fit(), draw());
   })();
   ui(), report();
-  window.perspectiveWhole = { state: S, get result() { return res; }, get pending() { return pending; }, get ref() { return ref; }, get drawing() { return drw; }, putImage, demo, analyze };
+  window.perspectiveWhole = { state: S, get result() { return res; }, get pending() { return pending; }, get ref() { return ref; }, get drawing() { return drw; }, get marking() { return marking; }, get view() { return view; }, putImage, demo, analyze };
 })();
 </script>
 

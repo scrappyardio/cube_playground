@@ -36,6 +36,11 @@
     }
   };
 
+  const saveUE = (d) => {
+    try {
+      localStorage.setItem(KEY + ".ue", JSON.stringify(d.userEll || []));
+    } catch {}
+  };
   let ref = null, // { cv, w, h }
     drw = null, // { cv, w, h, strokes, demo }
     res = null,
@@ -43,7 +48,8 @@
     busy = !1,
     jobId = 0,
     msg = "",
-    sel = null; // подсветка: { lines: Set, vps: Set, box }
+    sel = null, // подсветка: { lines: Set, vps: Set, box }
+    marking = null; // точки эллипса, который сейчас отмечают
 
   // ---------- картинки ----------
   async function loadBitmap(blob) {
@@ -89,7 +95,13 @@
     } else (S.slot = "drw"), save(), await setDrawing(cv, !0);
   }
   async function setDrawing(cv, persist, demo) {
-    const d = (drw = { cv, w: cv.width, h: cv.height, strokes: [], demo: !!demo });
+    const d = (drw = { cv, w: cv.width, h: cv.height, strokes: [], demo: !!demo, userEll: [] });
+    marking = null;
+    if (!persist && !demo)
+      try {
+        d.userEll = JSON.parse(localStorage.getItem(KEY + ".ue") || "[]");
+      } catch {}
+    persist && saveUE(d);
     (res = null), (sel = null), (pending = !1), jobId++;
     persist && saveImg("drw", cv);
     status("Распознаю линии на рисунке…"), ui(), fit(), draw(), report();
@@ -98,7 +110,7 @@
     let v;
     try {
       const data = cv.getContext("2d", { willReadFrequently: !0 }).getImageData(0, 0, cv.width, cv.height);
-      v = Vectorize.vectorize(data, { keepEdge: !0, maxEdges: 3000, skeleton: !0 });
+      v = Vectorize.vectorize(data, { keepEdge: !0, maxEdges: 3000, skeleton: !0, ink: !0 });
     } catch (e) {
       return status("Не получилось распознать картинку: " + ((e && e.message) || e), !0);
     }
@@ -114,11 +126,12 @@
     drw.strokes = v.strokes.map((pts) => ({ pts, hidden: !1 }));
     // скелет картинки — для поиска эллипсов (наброски колец распознавание режет на мелкие куски)
     drw.skel = v.skel;
+    drw.ink = v.ink;
     drw.strokeWidth = v.strokeWidth;
     analyze();
   }
   function clearSlot(slot) {
-    slot === "ref" ? (ref = null) : ((drw = null), (res = null), (sel = null), jobId++);
+    slot === "ref" ? (ref = null) : ((drw = null), (res = null), (sel = null), (marking = null), saveUE({ userEll: [] }), markUI(), jobId++);
     saveImg(slot, null), (S.slot = slot), save(), status(""), ui(), fit(), draw(), report();
   }
 
@@ -165,7 +178,7 @@
   }
   function analyze() {
     if (!drw || !drw.strokes.length) return;
-    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h, skel: drw.skel } };
+    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h, skel: drw.skel, ink: drw.ink, userEll: drw.userEll } };
     (lastJob = job), (busy = !0), (pending = !0), status("Ищу точки схода и горизонт…"), report();
     const w = getWorker();
     w ? w.postMessage(job) : runLocal(job);
@@ -175,7 +188,7 @@
     if (m.error) return console.error(m.error), (busy = pending = !1), status("Ошибка анализа", !0);
     (res = m.result), (pending = !!m.partial), (busy = !1);
     status(m.partial ? "Разбираю коробки по отдельности…" : `${res.lines.length} линий · ${Math.round(res.ms + (res.boxMs || 0))} мс`);
-    userView || fit(), report(), draw();
+    userView || fit(), report(), markUI(), draw();
   }
 
   // ---------- вид ----------
@@ -288,6 +301,12 @@
       ctx.globalCompositeOperation = "source-over";
       over || ((ctx.strokeStyle = col.line), (ctx.lineWidth = px(1)), ctx.strokeRect(0, 0, drw.w, drw.h));
     }
+    // эллипс, который сейчас отмечают: точки и ломаная
+    if (marking && marking.length) {
+      ctx.beginPath(), marking.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+      (ctx.strokeStyle = col.answer), (ctx.lineWidth = px(1.5)), ctx.setLineDash([4, 3].map(px)), ctx.stroke(), ctx.setLineDash([]);
+      for (const p of marking) ctx.beginPath(), ctx.arc(p[0], p[1], px(4), 0, 7), (ctx.fillStyle = col.answer), ctx.fill();
+    }
     if (!res || !drw) return;
     // рядом с референсом разметка рисунка на референс не заходит
     ctx.save();
@@ -357,6 +376,7 @@
           seg([e.c[0] - m[0] * e.b * 1.4, e.c[1] - m[1] * e.b * 1.4], [e.c[0] + m[0] * e.b * 1.4, e.c[1] + m[1] * e.b * 1.4], c, 1.4, [3, 3]);
           P.pt ? seg(e.c, P.pt, c, 1, [6, 5], 0.45) : seg(e.c, [e.c[0] + P.dir[0] * big, e.c[1] + P.dir[1] * big], c, 1, [6, 5], 0.45);
         }
+        if (e.user && on) (ctx.fillStyle = c), (ctx.font = `700 ${px(12)}px system-ui, sans-serif`), ctx.fillText(`эллипс ${e.user}`, e.c[0] + e.a * 0.2, e.c[1] - e.b - px(6));
         if (S.show.fix && e.state === "err" && on) {
           ctx.beginPath(), ctx.ellipse(e.c[0], e.c[1], e.a, e.b, e.fixAng, 0, 2 * Math.PI);
           (ctx.strokeStyle = col.answer), (ctx.lineWidth = px(2.2)), ctx.setLineDash([7, 5].map(px)), ctx.stroke(), ctx.setLineDash([]);
@@ -443,6 +463,7 @@
         <li>${esc(persp)}${horTxt ? " · " + esc(horTxt) : ""}</li>
         ${st.ell ? `<li><i style="background:${col.muted};border-radius:50%"></i>эллипсы (основания цилиндров): ${st.ell}${st.ellErr ? `, повёрнуты неверно: ${st.ellErr}` : st.ellOk ? `, верно повёрнуты: ${st.ellOk}` : ""}</li>` : ""}
         ${st.short ? `<li>коротких штрихов (тонко): ${st.short}</li>` : ""}
+        ${(res.ellipses || []).some((e) => e.user) ? `<li>отмечено эллипсов вручную: ${res.ellipses.filter((e) => e.user).length}</li>` : ""}
         ${res.curves ? `<li>другие кривые (дуги, скобы) не проверяю: ${res.curves}</li>` : ""}
       </ul>${drw.demo ? `<p class="small">Это пример: в нём одно ребро нарочно идёт мимо точки схода.</p>` : ""}`;
     const iss = res.issues;
@@ -543,6 +564,26 @@
   document.querySelectorAll("#wholeTab [data-wv]").forEach((b) => (b.onclick = () => ((S.view = b.dataset.wv), save(), ui(), fit(), draw())));
   $("whAlpha").oninput = (e) => ((S.alpha = +e.target.value), save(), draw());
   $("whAlign").onclick = () => ((S.refT = { dx: 0, dy: 0, k: 1 }), save(), draw());
+  // отметка эллипса вручную
+  const markUI = () => {
+    $("whMark").setAttribute("aria-pressed", !!marking);
+    $("whMarkDone").hidden = !(marking && marking.length >= 5);
+    $("whMarkClr").hidden = !(drw && drw.userEll && drw.userEll.length);
+    cv.classList.toggle("mark", !!marking);
+  };
+  const markStart = () => {
+    if (!drw) return status("Сначала вставь свой рисунок.");
+    marking = marking ? null : [];
+    markUI(), draw();
+    marking && status("Щёлкни 5 и больше точек по контуру эллипса, потом Enter или «Готово». Esc — отмена.");
+  };
+  const markDone = () => {
+    if (!marking || marking.length < 5) return status("Нужно хотя бы 5 точек по контуру эллипса.");
+    drw.userEll.push(marking.map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10])), (marking = null), saveUE(drw), markUI(), analyze();
+  };
+  $("whMark").onclick = markStart;
+  $("whMarkDone").onclick = markDone;
+  $("whMarkClr").onclick = () => drw && ((drw.userEll = []), saveUE(drw), markUI(), analyze());
   const toggle = (k) => ((S.show[k] = !S.show[k]), save(), ui(), draw());
   $("whLVp").onclick = () => toggle("vp");
   $("whLHor").onclick = () => toggle("hor");
@@ -609,6 +650,12 @@
     draw();
   });
   const end = (e) => {
+    if (drag && !drag.moved && marking) {
+      marking.push(toPage(e)), markUI(), draw();
+      marking.length >= 5 && status(`Точек: ${marking.length}. Enter или «Готово» — подогнать эллипс; можно добавить ещё.`);
+      drag = null;
+      return;
+    }
     if (drag && !drag.moved && res) {
       const l = pickLine(toPage(e));
       l ? setSel({ lines: new Set([l.id]), vps: new Set(l.vp >= 0 ? [l.vp] : []) }) : sel && setSel(null);
@@ -644,7 +691,9 @@
     else if (k === "l" || k === "д") toggle("lines");
     else if (k === "b" || k === "и") toggle("boxes");
     else if (k === " ") toggle("fix");
-    else if (k === "escape") setSel(null);
+    else if (k === "e" || k === "у") markStart();
+    else if (k === "enter" && marking) markDone();
+    else if (k === "escape") marking ? ((marking = null), markUI(), draw(), status("")) : setSel(null);
     else return;
     e.preventDefault();
   });
@@ -693,5 +742,5 @@
     d ? await setDrawing(d, !1) : (resize(), fit(), draw());
   })();
   ui(), report();
-  window.perspectiveWhole = { state: S, get result() { return res; }, get pending() { return pending; }, get ref() { return ref; }, get drawing() { return drw; }, putImage, demo, analyze };
+  window.perspectiveWhole = { state: S, get result() { return res; }, get pending() { return pending; }, get ref() { return ref; }, get drawing() { return drw; }, get marking() { return marking; }, get view() { return view; }, putImage, demo, analyze };
 })();

@@ -743,6 +743,8 @@ var Vectorize = (() => {
     for (let x = 0; x < W; x++) (mk[x] = 0), (mk[(H - 1) * W + x] = 0);
     for (let y = 0; y < H; y++) (mk[y * W] = 0), (mk[y * W + W - 1] = 0);
     const dt = distance(mk, W, H);
+    // маска туши до утончения (для поиска эллипсов на рисунке целиком): сетка W×H, клетка — f пикселей
+    const ink = opt.ink ? { W, H, f, data: mk.slice() } : null;
     thin(mk, W, H);
     // скелет целиком (для поиска эллипсов на рисунке целиком): точки в координатах картинки
     let skel = null;
@@ -815,7 +817,7 @@ var Vectorize = (() => {
     }
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     for (const s of strokes) for (const p of s) (x0 = Math.min(x0, p[0])), (y0 = Math.min(y0, p[1])), (x1 = Math.max(x1, p[0])), (y1 = Math.max(y1, p[1]));
-    return { strokes, cut, bbox: [x0, y0, x1, y1], strokeWidth: sw * f, inverted, threshold: T, scale: f, skel };
+    return { strokes, cut, bbox: [x0, y0, x1, y1], strokeWidth: sw * f, inverted, threshold: T, scale: f, skel, ink };
   }
 
   // Размещение на листе: рисунок по центру, с полями. Возвращает штрихи в координатах листа и рамку картинки.

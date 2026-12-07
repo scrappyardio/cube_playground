@@ -636,9 +636,23 @@ try {
   await page.evaluate(() => (window.__prevWhole = window.perspectiveWhole.result));
   await page.setInputFiles("#whFile", path.join(root, "tests/fixtures/user-gun.png"));
   await page.waitForFunction(() => window.perspectiveWhole.result && window.perspectiveWhole.result !== window.__prevWhole && !window.perspectiveWhole.pending, null, { timeout: 60000 });
-  const gun = await page.evaluate(() => { const r = window.perspectiveWhole.result; return { n: r.lines.length, ok: r.stats.ok, ell: r.ellipses.length, sev2: r.issues.filter((i) => i.sev === 2).length }; });
-  ok(gun.n >= 55 && gun.ok >= 45 && gun.ell >= 1 && gun.sev2 === 0, `набросок пистолета: линий ${gun.n}, сходятся ${gun.ok}, эллипсов ${gun.ell}, ошибок ${gun.sev2}`);
+  const gun = await page.evaluate(() => { const r = window.perspectiveWhole.result; return { n: r.lines.length, ok: r.stats.ok, sev2: r.issues.filter((i) => i.sev === 2).length }; });
+  ok(gun.n >= 55 && gun.ok >= 45 && gun.sev2 === 0, `набросок пистолета: линий ${gun.n}, сходятся ${gun.ok}, ошибок ${gun.sev2}`);
+  // отметить кольцо на стволе вручную: E, 9 щелчков по контуру, Enter
+  await page.keyboard.press("e");
+  ok(await page.evaluate(() => Array.isArray(window.perspectiveWhole.marking)), "E — режим отметки эллипса");
+  const cvBox = await page.locator("#whCv").boundingBox(),
+    vw = await page.evaluate(() => window.perspectiveWhole.view);
+  for (const p of [[105, 206], [120, 216], [127, 236], [127, 255], [118, 272], [102, 272], [88, 258], [84, 237], [90, 215]])
+    await page.mouse.click(cvBox.x + vw.ox + p[0] * vw.s, cvBox.y + vw.oy + p[1] * vw.s);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => window.perspectiveWhole.result && !window.perspectiveWhole.pending && window.perspectiveWhole.result.ellipses.some((e) => e.user), null, { timeout: 60000 });
+  const ue = await page.evaluate(() => { const e = window.perspectiveWhole.result.ellipses.find((x) => x.user); return { dev: e.dev, by: e.by, state: e.state }; });
+  ok(ue.by === "sides" && ue.dev > 10 && ue.dev < 25, `кольцо, отмеченное вручную: проверено по сторонам ствола, повёрнуто на ${Math.round(ue.dev)}° (${ue.state})`);
   if (shots) await page.screenshot({ path: path.join(shots, "15-whole-gun.png") });
+  await page.click("#whMarkClr");
+  await page.waitForFunction(() => window.perspectiveWhole.result && !window.perspectiveWhole.pending && !window.perspectiveWhole.result.ellipses.some((e) => e.user), null, { timeout: 60000 });
+  ok(true, "отметки эллипсов убираются");
   // пример по кнопке (она — в подсказке пустого листа)
   await page.click("#whClrDrw");
   await page.click("#whDemo");

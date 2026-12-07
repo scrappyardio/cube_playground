@@ -60,9 +60,9 @@ export function readPNG(file) {
 
 export function analyzeImage(file, opt = {}) {
   const im = readPNG(file),
-    v = loadVectorize().vectorize(im, { keepEdge: !0, maxEdges: 3000, skeleton: !0 }),
+    v = loadVectorize().vectorize(im, { keepEdge: !0, maxEdges: 3000, skeleton: !0, ink: !0 }),
     strokes = (v.strokes || []).map((pts) => ({ pts, hidden: !1 })),
-    r = loadAnalyzer().internals.analyzeWhole(strokes, { w: im.width, h: im.height, boxes: !1, skel: v.skel, ...opt });
+    r = loadAnalyzer().internals.analyzeWhole(strokes, { w: im.width, h: im.height, boxes: !1, skel: v.skel, ink: v.ink, ...opt });
   return { im, v, strokes, r };
 }
 
