@@ -11,6 +11,7 @@
     view: "side", // рядом / поверх / без референса
     alpha: 0.45,
     show: { vp: !0, hor: !0, lines: !0, fix: !0, boxes: !1 },
+    cubes: !1, // на рисунке кубы: коробка с неравными рёбрами в пространстве — ошибка
     refT: { dx: 0, dy: 0, k: 1 }, // сдвиг и масштаб референса в режиме «поверх»
   };
   try {
@@ -178,7 +179,7 @@
   }
   function analyze() {
     if (!drw || !drw.strokes.length) return;
-    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h, skel: drw.skel, ink: drw.ink, userEll: drw.userEll } };
+    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h, skel: drw.skel, ink: drw.ink, userEll: drw.userEll, cubes: !!S.cubes } };
     (lastJob = job), (busy = !0), (pending = !0), status("Ищу точки схода и горизонт…"), report();
     const w = getWorker();
     w ? w.postMessage(job) : runLocal(job);
@@ -400,6 +401,18 @@
         (ctx.globalAlpha = on ? 1 : 0.3), (ctx.fillStyle = c), (ctx.font = `700 ${px(13)}px ui-monospace, monospace`);
         ctx.fillText(`${i + 1}: ${b.score ?? "—"}`, x, y - px(6)), (ctx.globalAlpha = 1);
       });
+    // коробки целиком: рамка и пропорции рёбер в пространстве
+    (res.boxFits || []).forEach((b) => {
+      if (!b.state) return;
+      const on = !sel || (sel.box3 !== undefined ? sel.box3 === b.i : !sel.lines || b.lines.some((i) => sel.lines.has(i))),
+        c = b.state === "err" ? col.bad : b.state === "warn" ? col.warn : col.answer,
+        [lo, hi] = b.bbox,
+        m = px(8);
+      (ctx.globalAlpha = on ? 0.9 : 0.25), (ctx.strokeStyle = c), (ctx.lineWidth = px(1.4)), ctx.setLineDash([6, 4].map(px));
+      ctx.strokeRect(lo[0] - m, lo[1] - m, hi[0] - lo[0] + 2 * m, hi[1] - lo[1] + 2 * m), ctx.setLineDash([]);
+      const t = b.ratio ? b.ratio.slice().sort((x, y) => x - y).map((x) => x.toFixed(1).replace(".", ",")).join(" : ") : "камеры нет";
+      (ctx.fillStyle = c), (ctx.font = `700 ${px(12)}px system-ui, sans-serif`), ctx.fillText(t, lo[0] - m, lo[1] - m - px(5)), (ctx.globalAlpha = 1);
+    });
     // точки схода
     res.vps.forEach((P, k) => {
       if (!P.pt || (sel && sel.vps && !sel.vps.has(k) && !(sel.lines && P.ids.some((i) => sel.lines.has(i))))) return;
@@ -465,13 +478,14 @@
         ${st.short ? `<li>коротких штрихов (тонко): ${st.short}</li>` : ""}
         ${(res.ellipses || []).some((e) => e.user) ? `<li>отмечено эллипсов вручную: ${res.ellipses.filter((e) => e.user).length}</li>` : ""}
         ${res.curves ? `<li>другие кривые (дуги, скобы) не проверяю: ${res.curves}</li>` : ""}
+        ${(res.boxFits || []).filter((b) => b.ratio).length ? `<li>${S.cubes ? "кубы" : "коробки"}, рёбра в пространстве: ${res.boxFits.filter((b) => b.ratio).map((b) => b.ratio.slice().sort((x, y) => x - y).map((x) => x.toFixed(1).replace(".", ",")).join(" : ")).join("; ")}</li>` : ""}
       </ul>${drw.demo ? `<p class="small">Это пример: в нём одно ребро нарочно идёт мимо точки схода.</p>` : ""}`;
-    const iss = res.issues;
+    const iss = res.issues.map((i, k) => [i, k]).filter(([i]) => i.kind !== "prop");
     $("whIssuesCard").hidden = !1;
     $("whIssues").innerHTML = iss.length
       ? iss
           .map(
-            (i, k) =>
+            ([i, k]) =>
               `<li class="issue" data-k="${k}" data-sev="${i.sev}"${i.lines || i.vps || i.ells ? " data-lines" : ""}><h3><span class="sevtag">${i.sev >= 2 ? "ошибка" : "заметка"}</span>${esc(i.title)}</h3><p>${esc(i.text || "")}</p></li>`,
           )
           .join("")
@@ -514,6 +528,7 @@
     document.querySelectorAll("#wholeTab [data-wv]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.wv === S.view));
     $("whAlpha").hidden = $("whAlign").hidden = !(ref && drw && S.view === "over");
     $("whAlpha").value = S.alpha;
+    $("whCubes").setAttribute("aria-pressed", !!S.cubes);
     $("whEmpty").hidden = !!(ref || drw);
     for (const [id, k] of [["whLVp", "vp"], ["whLHor", "hor"], ["whLLines", "lines"], ["whLFix", "fix"], ["whLBoxes", "boxes"]]) $(id).setAttribute("aria-pressed", !!S.show[k]);
     badge();
@@ -581,6 +596,7 @@
     if (!marking || marking.length < 5) return status("Нужно хотя бы 5 точек по контуру эллипса.");
     drw.userEll.push(marking.map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10])), (marking = null), saveUE(drw), markUI(), analyze();
   };
+  $("whCubes").onclick = () => ((S.cubes = !S.cubes), save(), ui(), analyze());
   $("whMark").onclick = markStart;
   $("whMarkDone").onclick = markDone;
   $("whMarkClr").onclick = () => drw && ((drw.userEll = []), saveUE(drw), markUI(), analyze());

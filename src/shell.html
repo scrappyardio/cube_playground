@@ -494,6 +494,9 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
           <button id="whPaste" title="Вставить картинку из буфера обмена в выбранное место (⌘V)"><svg viewBox="0 0 20 20"><rect x="4.5" y="3.5" width="11" height="14" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 3.5v-1h5v1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span>Вставить</span></button>
           <label class="file" title="Выбрать картинку на диске"><svg viewBox="0 0 20 20"><path d="M3.5 6.5v9h13v-9h-6l-1.5-2h-5.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>Файл…</span><input type="file" id="whFile" accept="image/*" hidden></label>
         </div>
+        <div class="grp" role="group" aria-label="Что нарисовано">
+          <button id="whCubes" aria-pressed="false" title="На рисунке кубы: восстановить камеру по точкам схода и проверить, что все рёбра в пространстве равны"><svg viewBox="0 0 20 20"><path d="M10 2.8l6.2 3.4v7.6L10 17.2l-6.2-3.4V6.2z M3.8 6.2L10 9.6l6.2-3.4 M10 9.6v7.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg><span>Кубы</span></button>
+        </div>
         <div class="grp" role="group" aria-label="Эллипсы">
           <button id="whMark" aria-pressed="false" title="Отметить эллипс (E): щёлкни 5 и больше точек по его контуру, потом Enter. Программа подгонит эллипс и проверит, верно ли он повёрнут"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="7.5" ry="4.5" transform="rotate(-30 10 10)" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span>Отметить эллипс</span></button>
           <button id="whMarkDone" hidden>Готово</button>
@@ -549,6 +552,8 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
           <li><b>Красная линия</b> почти идёт в точку схода своего направления, но мимо; зелёный пунктир — как она должна идти от угла. <b>Оранжевая</b> — чуть мимо. <b>Серая</b> — направление, с которым сравнить нечего.</li>
           <li><b>Эллипс не нашёлся или нашёлся не тот?</b> Нажми «Отметить эллипс» (<kbd>E</kbd>), щёлкни 5 и больше точек по его контуру и нажми <kbd>Enter</kbd>. Программа подгонит эллипс и проверит его по оси цилиндра — по линиям его сторон.</li>
           <li><b>Эллипсы</b> — основания цилиндров. Короткая ось эллипса идёт вдоль оси цилиндра, в ту же точку схода, что и его стороны. Почти круглые эллипсы показываются пунктиром без оценки: у них ось не определить.</li>
+          <li><b>Коробки целиком.</b> Три направления рёбер коробки перпендикулярны, поэтому по трём точкам схода восстанавливается камера, а по ней — настоящие длины рёбер. Над рамкой коробки — их отношение. Если точки схода не дают прямых углов, такую коробку не увидеть ни с какой точки — это ошибка.</li>
+          <li><b>Кубы</b> (кнопка над листом): у куба все рёбра равны. Если отношение длин больше 1,35 — «не куб»: какое-то направление вытянуто. Проверка строгая, когда нарисованы все 12 рёбер, включая невидимые.</li>
           <li>Референс только для сравнения глазами: проверяется твой рисунок сам по себе.</li>
         </ul>
         <p class="whkbd"><kbd>⌘V</kbd> вставить · <kbd>F</kbd> всё · <kbd>V</kbd> точки схода · колесо — масштаб · перетаскивание — сдвиг</p>

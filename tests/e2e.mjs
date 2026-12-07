@@ -653,6 +653,21 @@ try {
   await page.click("#whMarkClr");
   await page.waitForFunction(() => window.perspectiveWhole.result && !window.perspectiveWhole.pending && !window.perspectiveWhole.result.ellipses.some((e) => e.user), null, { timeout: 60000 });
   ok(true, "отметки эллипсов убираются");
+  // кубы: вытянутый куб (автор согласен, что это не куб) — ошибка «не куб» только с кнопкой «Кубы»
+  await page.click("#whClrDrw");
+  await page.click("#whSkip");
+  await page.evaluate(() => (window.__prevWhole = window.perspectiveWhole.result));
+  await page.setInputFiles("#whFile", path.join(root, "bench/real/ref/a4_drw.png"));
+  await page.waitForFunction(() => window.perspectiveWhole.result && window.perspectiveWhole.result !== window.__prevWhole && !window.perspectiveWhole.pending, null, { timeout: 60000 });
+  const box0 = await page.evaluate(() => { const r = window.perspectiveWhole.result; return { fits: (r.boxFits || []).filter((b) => b.ratio).length, cube: r.issues.some((i) => i.kind === "cube" && i.sev === 2) }; });
+  ok(box0.fits === 1 && !box0.cube, `коробка без режима кубов: пропорции посчитаны, ошибки «не куб» нет`);
+  await page.evaluate(() => (window.__prevWhole = window.perspectiveWhole.result));
+  await page.click("#whCubes");
+  await page.waitForFunction(() => window.perspectiveWhole.result && window.perspectiveWhole.result !== window.__prevWhole && !window.perspectiveWhole.pending, null, { timeout: 60000 });
+  const box1 = await page.evaluate(() => { const r = window.perspectiveWhole.result, b = r.boxFits.find((x) => x.ratio); return { pressed: document.getElementById("whCubes").getAttribute("aria-pressed"), max: b ? Math.max(...b.ratio) : 0, cube: r.issues.some((i) => i.kind === "cube" && i.sev === 2) }; });
+  ok(box1.pressed === "true" && box1.cube && box1.max > 1.35, `кнопка «Кубы»: вытянутый куб — ошибка «не куб» (рёбра до ${box1.max.toFixed(1)} раза)`);
+  if (shots) await page.screenshot({ path: path.join(shots, "16-whole-cube.png") });
+  await page.click("#whCubes");
   // пример по кнопке (она — в подсказке пустого листа)
   await page.click("#whClrDrw");
   await page.click("#whDemo");

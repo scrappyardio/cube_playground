@@ -3319,8 +3319,8 @@
         bs = c.r,
         bang = (Math.asin(c.s) * 180) / Math.PI;
       // короткие линии в поиске точек не участвуют, но показываются: в цвет точки, если в неё идут
-      if (!l.use) return { id: l.id, a: l.a, b: l.b, len: l.len, hidden: l.hidden, vp: bs <= 1 ? best : -1, ang: bang, r: bs, tau: l.tau, state: "short" };
-      return { id: l.id, a: l.a, b: l.b, len: l.len, hidden: l.hidden, vp: best, ang: bang, r: bs, tau: l.tau, state: best >= 0 && bs <= 1 ? "ok" : "free" };
+      if (!l.use) return { id: l.id, a: l.a, b: l.b, len: l.len, hidden: l.hidden, comp: compOf[l.id], vp: bs <= 1 ? best : -1, ang: bang, r: bs, tau: l.tau, state: "short" };
+      return { id: l.id, a: l.a, b: l.b, len: l.len, hidden: l.hidden, comp: compOf[l.id], vp: best, ang: bang, r: bs, tau: l.tau, state: best >= 0 && bs <= 1 ? "ok" : "free" };
     });
     // направление «вниз» для горизонта: на третью точку схода, если вертикали сходятся
     let downOf = (P) => (P.pt ? bt([P.pt[0] - c0[0], P.pt[1] - c0[1]]) : bt(P.dir)),
@@ -3679,6 +3679,13 @@
       });
     res.vps.length || res.issues.push({ sev: 1, kind: "novp", title: "Не нашёл точек схода", text: "Для проверки нужно хотя бы три линии одного направления. Нарисуй крупнее или убери лишнее (штриховку, текст)." });
     res.lines = lines;
+    // коробки целиком: камера и пропорции (режим кубов — opt.cubes)
+    try {
+      res.boxFits = boxFits(res, opt);
+    } catch (e) {
+      res.boxFits = [];
+      res.boxFitError = String(e);
+    }
     let useLen = lines.filter((l) => l.state !== "short" && l.state !== "ell").reduce((g, l) => g + l.len, 0) || 1,
       okLen = lines.filter((l) => l.state === "ok").reduce((g, l) => g + l.len, 0),
       errLen = errs.reduce((g, l) => g + l.len, 0),
@@ -3696,7 +3703,7 @@
       ellErr: res.ellipses.filter((e) => e.state === "err").length,
     };
     // балл: доля длины линий без ошибок, минус точки схода не на горизонте и перекос
-    let pen = res.issues.reduce((g, i) => g + (i.kind === "offhor" ? (i.sev === 2 ? 10 : 4) : i.kind === "vert3" ? 12 : i.kind === "lens" ? 4 : i.kind === "ellipse" ? (i.sev === 2 ? 6 : 2) : 0), 0);
+    let pen = res.issues.reduce((g, i) => g + (i.kind === "offhor" ? (i.sev === 2 ? 10 : 4) : i.kind === "vert3" ? 12 : i.kind === "lens" ? 4 : i.kind === "ellipse" ? (i.sev === 2 ? 6 : 2) : i.kind === "cube" || i.kind === "camera" ? (i.sev === 2 ? 12 : 4) : 0), 0);
     res.score = res.vps.length ? Math.max(0, Math.round(100 * (1 - (errLen + 0.25 * warnLen) / useLen) - pen)) : null;
     opt.boxes !== !1 && wholeBoxes(strokes, opt, res, raw.length);
     return (res.ms = zt() - t0), res;
@@ -3723,6 +3730,456 @@
       res.boxError = String(e);
     }
     return res;
+  }
+  // ── Коробки целиком: камера по трём точкам схода и пропорции рёбер в пространстве ──
+  // Три направления рёбер коробки перпендикулярны: три конечные точки схода дают остроугольный треугольник,
+  // пересечение его высот — центр взгляда, отсюда фокусное расстояние. По камере ребро переводится в
+  // пространство (глубина переносится по рёбрам от угла), и выходят длины рёбер с точностью до масштаба.
+  // Тот же расчёт, что в прототипе proto/sketchcheck/boxes.py.
+  const BOX_FAR = 20, // точка дальше 20 размеров предмета может считаться бесконечной
+    BOX_OBTUSE = 98, // тупой угол треугольника точек схода больше этого — камеры нет
+    BOX_CUBE = 1.35; // куб: отношение длин рёбер больше этого — «не куб»
+  const v2 = {
+    sub: (a, b) => [a[0] - b[0], a[1] - b[1]],
+    add: (a, b) => [a[0] + b[0], a[1] + b[1]],
+    mul: (a, k) => [a[0] * k, a[1] * k],
+    dot: (a, b) => a[0] * b[0] + a[1] * b[1],
+    len: (a) => Math.hypot(a[0], a[1]),
+  };
+  function solve2(M, y) {
+    let det = M[0][0] * M[1][1] - M[0][1] * M[1][0];
+    return Math.abs(det) < 1e-9 ? null : [(y[0] * M[1][1] - M[0][1] * y[1]) / det, (M[0][0] * y[1] - y[0] * M[1][0]) / det];
+  }
+  function boxCam(V, ctr, size, page) {
+    let far = (v) => !v.pt || v2.len(v2.sub(v.pt, ctr)) > BOX_FAR * size;
+    V.forEach((v) => (v._far = !v.pt));
+    let r = boxCam1(V, ctr, page);
+    if (!r.K && V.some((v) => v.pt && far(v))) {
+      V.forEach((v) => (v._far = far(v)));
+      let r2 = boxCam1(V, ctr, page);
+      if (r2.K || !r.cam) return r2;
+      V.forEach((v) => (v._far = !v.pt));
+    }
+    // треугольник чуть тупой (неточность руки): самая дальняя точка — почти на бесконечности
+    if (!r.K && !r.cam && V.filter((v) => v.pt).length === 3) {
+      let k = V.reduce((m, v, j) => (v2.len(v2.sub(v.pt, ctr)) > v2.len(v2.sub(V[m].pt, ctr)) ? j : m), 0);
+      V.forEach((v, j) => (v._far = j === k));
+      let r2 = boxCam1(V, ctr, page);
+      if (r2.K) return r2;
+      V.forEach((v) => (v._far = !v.pt));
+    }
+    return r;
+  }
+  function boxCam1(V, ctr, page) {
+    let fin = V.filter((v) => !v._far).map((v) => v.pt),
+      p,
+      f2;
+    if (fin.length === 3) {
+      let [a, b, c] = fin,
+        q = solve2([v2.sub(c, b), v2.sub(c, a)], [v2.dot(v2.sub(c, b), a), v2.dot(v2.sub(c, a), b)]);
+      if (!q) return { K: null, cam: null };
+      p = q;
+      let dots = [-v2.dot(v2.sub(a, p), v2.sub(b, p)), -v2.dot(v2.sub(a, p), v2.sub(c, p)), -v2.dot(v2.sub(b, p), v2.sub(c, p))];
+      if (Math.min(...dots) <= 0) {
+        let ang = (x, y, z) => {
+            let u = v2.sub(y, x),
+              w = v2.sub(z, x);
+            return (Math.acos(Math.max(-1, Math.min(1, v2.dot(u, w) / v2.len(u) / v2.len(w)))) * 180) / Math.PI;
+          },
+          mx = Math.max(ang(a, b, c), ang(b, a, c), ang(c, a, b));
+        return { K: null, cam: mx > BOX_OBTUSE ? { why: "obtuse", angle: mx } : null };
+      }
+      f2 = dots[0];
+    } else if (fin.length === 2) {
+      // центр взгляда — на отрезке между точками, ближе всего к середине картинки; камеры нет,
+      // только если вся картинка вне отрезка
+      let [a, b] = fin,
+        L = v2.len(v2.sub(b, a)),
+        d = v2.mul(v2.sub(b, a), 1 / L),
+        ts = page.corners.map((q) => v2.dot(v2.sub(q, a), d));
+      if (!(Math.min(...ts) < L && Math.max(...ts) > 0)) return { K: null, cam: { why: "outside" } };
+      let t = Math.max(0.1 * L, Math.min(0.9 * L, v2.dot(v2.sub(page.ctr, a), d)));
+      p = v2.add(a, v2.mul(d, t));
+      f2 = t * (L - t);
+    } else return { K: null, cam: null };
+    let f = Math.sqrt(f2);
+    return { K: { f, p }, cam: { f, p } };
+  }
+  // однородная точка схода в «камерные» координаты и обратно: K·d, где d = K⁻¹·v / |K⁻¹·v|
+  function boxW(v, K, ctr) {
+    let vh = v.pt && !v._far ? [v.pt[0], v.pt[1], 1] : v.pt ? [...bt(v2.sub(v.pt, ctr)), 0] : [v.dir[0], v.dir[1], 0],
+      d = [(vh[0] - K.p[0] * vh[2]) / K.f, (vh[1] - K.p[1] * vh[2]) / K.f, vh[2]],
+      n = Math.hypot(...d);
+    d = d.map((x) => x / n);
+    return [K.f * d[0] + K.p[0] * d[2], K.f * d[1] + K.p[1] * d[2], d[2]];
+  }
+  function boxEdgeLengths(Ls, groups, V, K, size, ctr) {
+    let W = V.map((v) => boxW(v, K, ctr)),
+      tol = 0.08 * size,
+      cl = [];
+    groups.forEach((g, f) =>
+      g.forEach((i) =>
+        [Ls[i].a, Ls[i].b].forEach((p) => {
+          let c = cl.find((c) => v2.len(v2.sub(v2.mul(c.s, 1 / c.n), p)) < tol);
+          c ? ((c.s = v2.add(c.s, p)), c.n++, c.f.add(f)) : cl.push({ s: [...p], n: 1, f: new Set([f]) });
+        }),
+      ),
+    );
+    let C = cl.map((c) => v2.mul(c.s, 1 / c.n)),
+      corner = cl.map((c) => c.f.size >= 2),
+      near = (p) => {
+        let j = -1,
+          bd = Infinity;
+        C.forEach((c, k) => {
+          let d = v2.len(v2.sub(c, p));
+          d < bd && ((bd = d), (j = k));
+        });
+        return bd < tol && corner[j] ? j : -1;
+      },
+      edges = [];
+    groups.forEach((g, f) =>
+      g.forEach((i) => {
+        // обрывок штриха — не ребро от угла до угла
+        if (Ls[i].len < 2.5 * tol) return;
+        let a = near(Ls[i].a),
+          b = near(Ls[i].b);
+        a >= 0 && b >= 0 && a !== b && edges.push([a, b, f]);
+      }),
+    );
+    if (!edges.length) return null;
+    let deg = new Map();
+    edges.forEach(([a, b, f]) => [a, b].forEach((x) => (deg.has(x) || deg.set(x, new Set()), deg.get(x).add(f))));
+    let cnt = (c) => edges.filter((e) => e[0] === c || e[1] === c).length,
+      root = [...deg.keys()].reduce((r, c) => (deg.get(c).size > deg.get(r).size || (deg.get(c).size === deg.get(r).size && cnt(c) > cnt(r)) ? c : r)),
+      depth = new Map([[root, 1]]),
+      out = [[], [], []],
+      queue = [root],
+      seen = new Set();
+    while (queue.length) {
+      let c0 = queue.shift();
+      edges.forEach(([a, b, f], k) => {
+        if ((a !== c0 && b !== c0) || seen.has(k)) return;
+        seen.add(k);
+        let o = a === c0 ? b : a,
+          w = W[f],
+          z0 = depth.get(c0),
+          ci = C[o],
+          q = [w[0] - ci[0] * w[2], w[1] - ci[1] * w[2]],
+          t = v2.dot(v2.mul(v2.sub(ci, C[c0]), z0), q) / v2.dot(q, q);
+        out[f].push(Math.abs(t));
+        depth.has(o) || (depth.set(o, z0 + t * w[2]), queue.push(o));
+      });
+    }
+    return { len: out, corners: C.filter((_, k) => corner[k]) };
+  }
+  // ровно три точки схода на предмет: кучки по направлению → уточнение точек и переразбивка линий
+  function eig3min(M) {
+    // собственный вектор наименьшего собственного числа симметричной 3×3 (Якоби)
+    let A = M.map((r) => r.slice()),
+      Vv = [
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+      ];
+    for (let sweep = 0; sweep < 30; sweep++) {
+      let off = Math.abs(A[0][1]) + Math.abs(A[0][2]) + Math.abs(A[1][2]);
+      if (off < 1e-14) break;
+      for (let [p, q] of [
+        [0, 1],
+        [0, 2],
+        [1, 2],
+      ]) {
+        if (Math.abs(A[p][q]) < 1e-18) continue;
+        let th = (A[q][q] - A[p][p]) / (2 * A[p][q]),
+          t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)),
+          c = 1 / Math.sqrt(t * t + 1),
+          s = t * c;
+        for (let k = 0; k < 3; k++) {
+          let akp = A[k][p],
+            akq = A[k][q];
+          A[k][p] = c * akp - s * akq;
+          A[k][q] = s * akp + c * akq;
+        }
+        for (let k = 0; k < 3; k++) {
+          let apk = A[p][k],
+            aqk = A[q][k];
+          A[p][k] = c * apk - s * aqk;
+          A[q][k] = s * apk + c * aqk;
+        }
+        for (let k = 0; k < 3; k++) {
+          let vkp = Vv[k][p],
+            vkq = Vv[k][q];
+          Vv[k][p] = c * vkp - s * vkq;
+          Vv[k][q] = s * vkp + c * vkq;
+        }
+      }
+    }
+    let j = [0, 1, 2].reduce((m, k) => (A[k][k] < A[m][m] ? k : m), 0);
+    return [Vv[0][j], Vv[1][j], Vv[2][j]];
+  }
+  function boxVpFit(N, w, idx) {
+    let M = [
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+    ];
+    for (let j of idx) {
+      let [ax, ay, bx, by] = N[j],
+        l = [ay - by, bx - ax, ax * by - ay * bx],
+        n = Math.hypot(l[0], l[1]) || 1;
+      l = l.map((x) => x / n);
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) M[r][c] += w[j] * l[r] * l[c];
+    }
+    return eig3min(M);
+  }
+  function boxSinTo(seg, v) {
+    let [ax, ay, bx, by] = seg,
+      d = bt([bx - ax, by - ay]),
+      m = [(ax + bx) / 2, (ay + by) / 2],
+      sg = Math.sign(v[2] || 1),
+      u = [(v[0] - m[0] * v[2]) * sg, (v[1] - m[1] * v[2]) * sg],
+      n = Math.hypot(u[0], u[1]) || 1e-12;
+    return Math.abs(d[0] * (u[1] / n) - d[1] * (u[0] / n));
+  }
+  function boxFitThree(Ls, ids) {
+    if (ids.length < 6) return null;
+    let P = ids.flatMap((i) => [Ls[i].a, Ls[i].b]),
+      mn = [Math.min(...P.map((p) => p[0])), Math.min(...P.map((p) => p[1]))],
+      mx = [Math.max(...P.map((p) => p[0])), Math.max(...P.map((p) => p[1]))],
+      c = P.reduce((g, p) => v2.add(g, p), [0, 0]).map((x) => x / P.length),
+      sc = Math.max(mx[0] - mn[0], mx[1] - mn[1]) / 2 || 1,
+      N = ids.map((i) => [(Ls[i].a[0] - c[0]) / sc, (Ls[i].a[1] - c[1]) / sc, (Ls[i].b[0] - c[0]) / sc, (Ls[i].b[1] - c[1]) / sc]),
+      w = ids.map((i) => Ls[i].len),
+      X = N.map(([ax, ay, bx, by]) => {
+        let th = Math.atan2(by - ay, bx - ax);
+        return [Math.cos(2 * th), Math.sin(2 * th)];
+      }),
+      rnd = (() => {
+        let s = 12345;
+        return () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648);
+      })(),
+      choose = (p) => {
+        let tot = p.reduce((g, x) => g + x, 0),
+          r = rnd() * tot;
+        for (let k = 0; k < p.length; k++) if ((r -= p[k]) <= 0) return k;
+        return p.length - 1;
+      },
+      d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2,
+      best = null;
+    for (let tr = 0; tr < 12; tr++) {
+      let cen = [X[choose(w)]];
+      for (let k = 0; k < 2; k++) {
+        let dd = X.map((x, j) => Math.min(...cen.map((q) => d2(x, q))) * w[j]);
+        cen.push(dd.some((x) => x > 0) ? X[choose(dd)] : X[0]);
+      }
+      let lab = X.map((x) => [0, 1, 2].reduce((m, k) => (d2(x, cen[k]) < d2(x, cen[m]) ? k : m), 0)),
+        small = () => [0, 1, 2].some((k) => lab.filter((x) => x === k).length < 2),
+        fitV = () => [0, 1, 2].map((k) => boxVpFit(N, w, lab.map((x, j) => (x === k ? j : -1)).filter((j) => j >= 0)));
+      for (let it = 0; it < 15 && !small(); it++) {
+        let V = fitV(),
+          nl = N.map((s) => [0, 1, 2].reduce((m, k) => (boxSinTo(s, V[k]) < boxSinTo(s, V[m]) ? k : m), 0));
+        if (nl.every((x, j) => x === lab[j])) break;
+        lab = nl;
+      }
+      if (small()) continue;
+      let V = fitV(),
+        err = N.map((s) => Math.min(...V.map((v) => boxSinTo(s, v)))),
+        cost = err.reduce((g, e, j) => g + w[j] * e * e, 0);
+      (!best || cost < best.cost) && (best = { cost, lab: lab.slice(), V, err });
+    }
+    if (!best) return null;
+    let lim = Math.sin((10 * Math.PI) / 180),
+      groups = [0, 1, 2].map((k) => ids.filter((_, j) => best.lab[j] === k && best.err[j] < lim)),
+      V = best.V.map((v) =>
+        Math.abs(v[2]) * 1e4 < Math.hypot(v[0], v[1]) ? { pt: null, dir: bt([v[0], v[1]]) } : { pt: [(v[0] / v[2]) * sc + c[0], (v[1] / v[2]) * sc + c[1]], dir: null },
+      );
+    return { groups, V };
+  }
+  // точка схода по линиям ids (в px): конечная точка или направление
+  function boxVpOf(Ls, ids) {
+    let P = ids.flatMap((i) => [Ls[i].a, Ls[i].b]),
+      c = P.reduce((g, p) => v2.add(g, p), [0, 0]).map((x) => x / P.length),
+      sc = Math.max(...P.map((p) => Math.max(Math.abs(p[0] - c[0]), Math.abs(p[1] - c[1])))) || 1,
+      N = ids.map((i) => [(Ls[i].a[0] - c[0]) / sc, (Ls[i].a[1] - c[1]) / sc, (Ls[i].b[0] - c[0]) / sc, (Ls[i].b[1] - c[1]) / sc]),
+      v = boxVpFit(
+        N,
+        ids.map((i) => Ls[i].len),
+        N.map((_, j) => j),
+      );
+    return Math.abs(v[2]) * 1e4 < Math.hypot(v[0], v[1]) ? { pt: null, dir: bt([v[0], v[1]]) } : { pt: [(v[0] / v[2]) * sc + c[0], (v[1] / v[2]) * sc + c[1]], dir: null };
+  }
+  // штрихи одного направления на одной прямой — одно ребро (поперёк ближе 3% предмета, промежуток до 25%)
+  function boxJoinEdges(Ls, group, size) {
+    let segs = group.map((i) => ({ a: Ls[i].a.slice(), b: Ls[i].b.slice() })).sort((p, q) => v2.len(v2.sub(q.b, q.a)) - v2.len(v2.sub(p.b, p.a))),
+      out = [];
+    for (let q of segs) {
+      let host = out.find((e) => {
+        let L = v2.len(v2.sub(e.b, e.a)),
+          u = v2.mul(v2.sub(e.b, e.a), 1 / L),
+          n = [-u[1], u[0]];
+        if (Math.max(Math.abs(v2.dot(v2.sub(q.a, e.a), n)), Math.abs(v2.dot(v2.sub(q.b, e.a), n))) > 0.03 * size) return !1;
+        let t = [v2.dot(v2.sub(q.a, e.a), u), v2.dot(v2.sub(q.b, e.a), u)].sort((x, y) => x - y);
+        if (t[0] - L > 0.25 * size || -t[1] > 0.25 * size) return !1;
+        let lo = Math.min(0, t[0]),
+          hi = Math.max(L, t[1]),
+          a0 = e.a;
+        e.a = v2.add(a0, v2.mul(u, lo));
+        e.b = v2.add(a0, v2.mul(u, hi));
+        return !0;
+      });
+      host || out.push(q);
+    }
+    return out.map((e) => ({ a: e.a, b: e.b, len: v2.len(v2.sub(e.b, e.a)) }));
+  }
+  // куски рисунка, чьи рамки перекрываются или почти касаются, — один предмет (набросок рвёт линии)
+  function boxObjects(Ls, ids) {
+    let comps = new Map();
+    ids.forEach((i) => (comps.has(Ls[i].comp) ? comps.get(Ls[i].comp).push(i) : comps.set(Ls[i].comp, [i])));
+    let bb = [...comps.values()].map((m) => {
+      let P = m.flatMap((i) => [Ls[i].a, Ls[i].b]);
+      return { lo: [Math.min(...P.map((p) => p[0])), Math.min(...P.map((p) => p[1]))], hi: [Math.max(...P.map((p) => p[0])), Math.max(...P.map((p) => p[1]))], m };
+    });
+    for (let merged = !0; merged; ) {
+      merged = !1;
+      outer: for (let x = 0; x < bb.length; x++)
+        for (let y = x + 1; y < bb.length; y++) {
+          let A = bb[x],
+            B = bb[y],
+            g = 0.08 * Math.max(v2.len(v2.sub(A.hi, A.lo)), v2.len(v2.sub(B.hi, B.lo)));
+          if (Math.max(A.lo[0], B.lo[0]) - Math.min(A.hi[0], B.hi[0]) <= g && Math.max(A.lo[1], B.lo[1]) - Math.min(A.hi[1], B.hi[1]) <= g) {
+            bb[x] = { lo: [Math.min(A.lo[0], B.lo[0]), Math.min(A.lo[1], B.lo[1])], hi: [Math.max(A.hi[0], B.hi[0]), Math.max(A.hi[1], B.hi[1])], m: [...A.m, ...B.m] };
+            bb.splice(y, 1);
+            merged = !0;
+            break outer;
+          }
+        }
+    }
+    return bb.map((b) => b.m);
+  }
+  const fmtRatio = (r) =>
+    r
+      .slice()
+      .sort((a, b) => a - b)
+      .map((x) => x.toFixed(1).replace(".", ","))
+      .join(" : ");
+  function boxOne(cand, page, cubes) {
+    let { Ls, all, groups, V0, vps, fit3 } = cand,
+      ids = groups.flat(),
+      tot = all.reduce((g, i) => g + Ls[i].len, 0);
+    if (!ids.length || ids.reduce((g, i) => g + Ls[i].len, 0) < 0.85 * tot || Math.min(...groups.map((g) => g.length)) < 3) return null;
+    let P = ids.flatMap((i) => [Ls[i].a, Ls[i].b]),
+      lo = [Math.min(...P.map((p) => p[0])), Math.min(...P.map((p) => p[1]))],
+      hi = [Math.max(...P.map((p) => p[0])), Math.max(...P.map((p) => p[1]))],
+      size = v2.len(v2.sub(hi, lo)),
+      ctr = v2.mul(v2.add(lo, hi), 0.5),
+      V = V0.map((v) => ({ pt: v.pt, dir: v.dir })),
+      { K, cam } = boxCam(V, ctr, size, page),
+      // точка схода по трём коротким рёбрам неточна: ошибки — только когда нарисованы все рёбра (≥ 4)
+      full = Math.min(...groups.map((g) => g.length)) >= 4,
+      box = { bbox: [lo, hi], vps, fit3, full, pts: V0.map((v) => v.pt), cam, lines: fit3 ? cand.src : ids, state: "" },
+      issues = [];
+    if (!K) {
+      if (full && cam) {
+        box.state = "err";
+        issues.push(
+          cam.why === "obtuse"
+            ? { sev: 2, kind: "camera", title: `Точки схода коробки не дают прямых углов`, text: `Рёбра коробки идут в три точки схода, но треугольник из них тупой (угол ${Math.round(cam.angle)}°). Три взаимно перпендикулярных направления так не сходятся ни при какой точке зрения: какое-то семейство рёбер сходится не туда.` }
+            : { sev: 2, kind: "camera", title: "Коробка не между точками схода", text: "При двух точках схода центр взгляда лежит между ними; здесь весь рисунок оказался в стороне — так коробку не увидеть." },
+        );
+      }
+      return { box, issues };
+    }
+    let el = boxEdgeLengths(Ls, groups, V, K, size, ctr);
+    if (!el || el.len.some((x) => !x.length)) return { box, issues };
+    let med = el.len.map((x) => {
+        let s = x.slice().sort((a, b) => a - b),
+          n = s.length;
+        return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+      }),
+      mn = Math.min(...med),
+      ratio = med.map((m) => m / mn),
+      multi = el.len.filter((x) => x.length >= 2),
+      spread = multi.length ? Math.max(...multi.map((x) => (Math.min(...x) > 0 ? Math.max(...x) / Math.min(...x) : 9))) : 1,
+      txt = fmtRatio(ratio);
+    Object.assign(box, { ratio, spread, corners: el.corners, state: "ok" });
+    if (cubes && full && Math.max(...ratio) > BOX_CUBE) {
+      box.state = "err";
+      issues.push({ sev: 2, kind: "cube", title: `Не куб: рёбра ${txt}`, text: `Если восстановить камеру по точкам схода и перевести рёбра в пространство, их длины относятся как ${txt}. У куба все рёбра равны — какое-то направление вытянуто или сжато.` });
+    } else if (cubes && Math.max(...ratio) > BOX_CUBE) {
+      box.state = "warn";
+      issues.push({ sev: 1, kind: "cube", title: `Похоже, не куб: рёбра ${txt}`, text: "Нашлись не все рёбра, поэтому мерка неточна." });
+    } else issues.push({ sev: 0, kind: "prop", title: `Пропорции коробки ${txt}`, text: "Длины рёбер в пространстве, восстановленные по точкам схода." });
+    // ребро, частично закрытое другим предметом, тоже выходит короче — заметка, не ошибка
+    spread > 1.6 && issues.push({ sev: 1, kind: "uneven", title: `Параллельные рёбра коробки разной длины (до ${spread.toFixed(1).replace(".", ",")} раза)`, text: "У коробки параллельные рёбра равны; здесь по перспективе они вышли разной длины." });
+    return { box, issues };
+  }
+  function boxFits(res, opt) {
+    let Ls = res.lines,
+      P = Ls.flatMap((l) => [l.a, l.b]);
+    if (!P.length) return [];
+    let lo = [Math.min(...P.map((p) => p[0])), Math.min(...P.map((p) => p[1]))],
+      hi = [Math.max(...P.map((p) => p[0])), Math.max(...P.map((p) => p[1]))],
+      page = { ctr: v2.mul(v2.add(lo, hi), 0.5), corners: [lo, hi, [lo[0], hi[1]], [hi[0], lo[1]]] },
+      used = Ls.filter((l) => l.state !== "short" && l.state !== "ell").map((l) => l.id),
+      cands = [],
+      objs = new Map();
+    // обычный путь: семейства — точки схода общего разбора внутри предмета
+    used.forEach((i) => {
+      let c = Ls[i].comp;
+      objs.has(c) || objs.set(c, new Map());
+      let m = objs.get(c);
+      m.has(Ls[i].vp) ? m.get(Ls[i].vp).push(i) : m.set(Ls[i].vp, [i]);
+    });
+    for (let fam of objs.values()) {
+      let all = [...fam.values()].flat(),
+        ks = [...fam.keys()].filter((k) => k >= 0 && fam.get(k).length >= 2);
+      // одна коробка: 12 рёбер, повторы штриха и пунктир — не больше 24 линий
+      if (ks.length < 3 || all.length > 24) continue;
+      ks.sort((x, y) => fam.get(y).reduce((g, i) => g + Ls[i].len, 0) - fam.get(x).reduce((g, i) => g + Ls[i].len, 0));
+      ks = ks.slice(0, 3);
+      // точки схода — заново по рёбрам самой коробки: общая точка рисунка тянется линиями других предметов
+      cands.push({ Ls, all, groups: ks.map((k) => fam.get(k)), V0: ks.map((k) => boxVpOf(Ls, fam.get(k))), vps: ks, fit3: !1, area: null });
+    }
+    // режим кубов: ровно три точки схода на предмет, штрихи ребра сшиты (для предметов, которые обычный путь не взял)
+    if (opt.cubes)
+      for (let m of boxObjects(Ls, used)) {
+        let Q = m.flatMap((i) => [Ls[i].a, Ls[i].b]),
+          size = Math.hypot(Math.max(...Q.map((p) => p[0])) - Math.min(...Q.map((p) => p[0])), Math.max(...Q.map((p) => p[1])) - Math.min(...Q.map((p) => p[1]))),
+          big = m.filter((i) => Ls[i].len >= 0.06 * size);
+        if (big.length > 60) continue;
+        let fit = boxFitThree(Ls, big);
+        if (!fit) continue;
+        let L2 = [],
+          g2 = fit.groups.map((g) => {
+            let j = boxJoinEdges(Ls, g, size),
+              ids = j.map((_, k) => L2.length + k);
+            L2.push(...j);
+            return ids;
+          });
+        big.filter((i) => !fit.groups.some((g) => g.includes(i))).forEach((i) => L2.push({ a: Ls[i].a, b: Ls[i].b, len: Ls[i].len }));
+        cands.push({ Ls: L2, all: L2.map((_, k) => k), groups: g2, V0: fit.V, vps: [], fit3: !0, area: new Set(m), src: big });
+      }
+    let done = cands.map((c) => ({ c, r: boxOne(c, page, !!opt.cubes) })).filter((x) => x.r),
+      reg = done.filter((x) => !x.c.fit3),
+      chosen = [];
+    // на предмет: обычный путь, если он нашёл коробку полностью; иначе подбор трёх точек
+    done
+      .filter((x) => x.c.fit3)
+      .forEach((x) => {
+        let over = reg.filter((y) => y.c.all.some((i) => x.c.area.has(i)));
+        if (!over.length || (x.r.box.full && !over.some((y) => y.r.box.full))) {
+          chosen.push(x.r);
+          reg = reg.filter((y) => !over.includes(y));
+        }
+      });
+    chosen = [...reg.map((y) => y.r), ...chosen];
+    let out = [];
+    chosen.forEach(({ box, issues }) => {
+      box.i = out.length;
+      out.push(box);
+      issues.forEach((it) => res.issues.push({ ...it, box: box.i, lines: box.lines }));
+    });
+    return out;
   }
   function plural(n, one, few, many) {
     let a = n % 10,

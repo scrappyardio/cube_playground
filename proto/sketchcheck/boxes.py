@@ -33,6 +33,18 @@ def camera(V: list[dict], ctr: np.ndarray, size: float, page_ctr=None, page=None
         K2, cam2 = _camera(V, ctr, page_ctr, page)
         if K2 is not None or cam is None:
             return K2, cam2
+        for v in V:
+            v["_far"] = not v["pt"]
+    # треугольник чуть тупой (неточность руки): самая дальняя точка — почти на бесконечности
+    if K is None and cam is None and all(v["pt"] for v in V):
+        k = int(np.argmax([np.hypot(*(np.array(v["pt"]) - ctr)) for v in V]))
+        for j, v in enumerate(V):
+            v["_far"] = j == k
+        K2, cam2 = _camera(V, ctr, page_ctr, page)
+        if K2 is not None:
+            return K2, cam2
+        for v in V:
+            v["_far"] = not v["pt"]
     return K, cam
 
 
@@ -212,6 +224,17 @@ def fit_three(lines: list[dict], ids: list[int], seed: int = 1):
     return groups, out
 
 
+def vp_of(lines: list[dict], ids: list[int]) -> dict:
+    """Точка схода по линиям ids (в px): конечная точка или направление."""
+    S = np.array([[*lines[i]["a"], *lines[i]["b"]] for i in ids], float)
+    c = S.reshape(-1, 2).mean(0)
+    sc = np.abs(S.reshape(-1, 2) - c).max() or 1
+    v = _vp_fit((S - np.r_[c, c]) / sc, np.array([lines[i]["len"] for i in ids]))
+    if abs(v[2]) * 1e4 < np.hypot(v[0], v[1]):
+        return {"pt": None, "dir": (v[:2] / np.hypot(v[0], v[1])).tolist()}
+    return {"pt": (v[:2] / v[2] * sc + c).tolist(), "dir": None}
+
+
 def join_edges(lines: list[dict], group: list[int], size: float) -> list[dict]:
     """Штрихи одного направления на одной прямой — одно ребро (набросок ведёт ребро несколькими
     короткими штрихами с промежутками): поперёк ближе 3% предмета, промежуток до 25%."""
@@ -343,7 +366,8 @@ def check_boxes(res: dict, opt: dict) -> list[dict]:
         # линий немного (12 рёбер, повторы штриха и пунктир) — сложный предмет так не проверить
         if len(all_ids) > 24:
             continue
-        cands.append((c, all_ids, [fam[k] for k in fams], [vps[k] for k in fams], fams))
+        # точки схода — заново по рёбрам самой коробки: общая точка рисунка тянется линиями других предметов
+        cands.append((c, all_ids, [fam[k] for k in fams], [vp_of(lines, fam[k]) for k in fams], fams))
     if opt.get("cubes"):
         used = [i for i, l in enumerate(lines) if l["state"] != "short"]
         for m in _objects(lines, used):

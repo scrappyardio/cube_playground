@@ -1,6 +1,7 @@
 """Точность мерки «куб или нет»: настоящие кубы и бруски в случайных поворотах, нарисованные «от руки».
 
-    python proto/cubes_bench.py [n]      # n кубов и n брусков 1:1:1,5 → итог по отношению рёбер
+    python proto/cubes_bench.py [n]                  # n кубов и n брусков 1:1:1,5 → итог по отношению рёбер
+    python proto/cubes_bench.py [n] --export <папка>  # те же картинки и index.json (для bench/cubes_js.mjs)
 
 Рисуются все 12 рёбер (как в построении с невидимыми линиями), линия слегка дрожит и выходит за угол.
 """
@@ -65,8 +66,22 @@ def measure(img):
 
 
 if __name__ == "__main__":
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 40
+    n = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 40
     rng = np.random.default_rng(7)
+    if "--export" in sys.argv:
+        out = sys.argv[sys.argv.index("--export") + 1]
+        os.makedirs(out, exist_ok=True)
+        idx = []
+        for name, dims in (("cube", (1, 1, 1)), ("bar", (1, 1, 1.5))):
+            for k in range(n):
+                p, E = scene(rng, dims)
+                f = f"{name}_{k}.png"
+                cv2.imwrite(os.path.join(out, f), draw(p, E, rng))
+                idx.append({"file": f, "cube": name == "cube"})
+        import json
+
+        json.dump(idx, open(os.path.join(out, "index.json"), "w"))
+        sys.exit()
     for name, dims in (("куб 1:1:1", (1, 1, 1)), ("брусок 1:1:1,5", (1, 1, 1.5))):
         vals, miss = [], 0
         for _ in range(n):
