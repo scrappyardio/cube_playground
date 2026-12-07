@@ -12,6 +12,7 @@
     alpha: 0.45,
     show: { vp: !0, hor: !0, lines: !0, fix: !0, boxes: !1 },
     cubes: !1, // на рисунке кубы: коробка с неравными рёбрами в пространстве — ошибка
+    strict3: !0, // только три точки схода: две на горизонте и вертикали; остальные направления — ошибка
     refT: { dx: 0, dy: 0, k: 1 }, // сдвиг и масштаб референса в режиме «поверх»
   };
   try {
@@ -179,7 +180,7 @@
   }
   function analyze() {
     if (!drw || !drw.strokes.length) return;
-    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h, skel: drw.skel, ink: drw.ink, userEll: drw.userEll, cubes: !!S.cubes } };
+    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h, skel: drw.skel, ink: drw.ink, userEll: drw.userEll, cubes: !!S.cubes, strict3: S.strict3 !== !1 } };
     (lastJob = job), (busy = !0), (pending = !0), status("Ищу точки схода и горизонт…"), report();
     const w = getWorker();
     w ? w.postMessage(job) : runLocal(job);
@@ -534,6 +535,7 @@
     $("whAlpha").hidden = $("whAlign").hidden = !(ref && drw && S.view === "over");
     $("whAlpha").value = S.alpha;
     $("whCubes").setAttribute("aria-pressed", !!S.cubes);
+    $("whStrict").setAttribute("aria-pressed", S.strict3 !== !1);
     $("whEmpty").hidden = !!(ref || drw);
     for (const [id, k] of [["whLVp", "vp"], ["whLHor", "hor"], ["whLLines", "lines"], ["whLFix", "fix"], ["whLBoxes", "boxes"]]) $(id).setAttribute("aria-pressed", !!S.show[k]);
     badge();
@@ -602,6 +604,7 @@
     drw.userEll.push(marking.map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10])), (marking = null), saveUE(drw), markUI(), analyze();
   };
   $("whCubes").onclick = () => ((S.cubes = !S.cubes), save(), ui(), analyze());
+  $("whStrict").onclick = () => ((S.strict3 = S.strict3 === !1), save(), ui(), analyze());
   $("whMark").onclick = markStart;
   $("whMarkDone").onclick = markDone;
   $("whMarkClr").onclick = () => drw && ((drw.userEll = []), saveUE(drw), markUI(), analyze());

@@ -23,7 +23,7 @@ export function judgeOne(t, r) {
     const hit = (r.ellipses || []).some((e) => e.state === "err" && Math.hypot(e.c[0] - t.ell[0], e.c[1] - t.ell[1]) < 16);
     return { ok: hit, why: hit ? "" : "повёрнутый эллипс не найден" };
   }
-  const hit = (r.issues || []).some((i) => (i.kind === "offhor" || i.kind === "lens") && i.sev >= 1);
+  const hit = (r.issues || []).some((i) => (i.kind === "offhor" || i.kind === "lens" || (i.kind === "notvp" && i.sev >= 2)) && i.sev >= 1);
   return { ok: hit, why: hit ? "" : "чужой горизонт не найден" };
 }
 

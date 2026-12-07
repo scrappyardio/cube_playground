@@ -240,7 +240,7 @@ export function judge(c, r) {
     const hit = (r.ellipses || []).some((e) => e.state === "err" && Math.hypot(e.c[0] - c.truth.ell[0], e.c[1] - c.truth.ell[1]) < 20);
     return { ok: hit, why: hit ? "" : "повёрнутый эллипс не найден" };
   }
-  const hit = r.issues.some((i) => (i.kind === "offhor" || i.kind === "lens") && i.sev >= 1);
+  const hit = r.issues.some((i) => (i.kind === "offhor" || i.kind === "lens" || (i.kind === "notvp" && i.sev >= 2)) && i.sev >= 1);
   return { ok: hit, why: hit ? "" : "точка схода не на горизонте не найдена" };
 }
 function distSeg(p, a, b) {
@@ -283,13 +283,18 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (!only) {
     const { analyzeImage } = await import("./wholeimg.mjs"),
       file = new URL("../tests/fixtures/user-gun.png", import.meta.url).pathname,
-      { r } = analyzeImage(file),
+      // с наклонными направлениями (кнопка «3 точки схода» выключена): ложных ошибок нет
+      { r } = analyzeImage(file, { strict3: !1 }),
+      // по трём точкам схода (по умолчанию): ровно три точки, скосы корпуса и рукояти — «не идут в три точки»
+      r3 = analyzeImage(file).r,
       ring = [[105, 206], [120, 216], [127, 236], [127, 255], [118, 272], [102, 272], [88, 258], [84, 237], [90, 215]],
       r2 = analyzeImage(file, { userEll: [ring] }).r,
       e = r2.ellipses.find((x) => x.user),
       sev2 = r.issues.filter((i) => i.sev === 2),
-      good = r.lines.length >= 55 && r.stats.ok >= 45 && !sev2.length && e && e.vp >= 0 && e.by === "sides" && e.dev > 10 && e.dev < 25;
-    console.log(`набросок пистолета: линий ${r.lines.length}, сходятся ${r.stats.ok}, ошибок ${sev2.length}; кольцо вручную: ${e ? `повёрнуто на ${Math.round(e.dev)}° (${e.state})` : "не подогнано"} — ${good ? "верно" : "НЕВЕРНО: " + sev2.map((i) => i.title).join("; ")}`);
+      sev2s = r3.issues.filter((i) => i.sev === 2),
+      strictOk = r3.vps.length === 3 && sev2s.length === 1 && sev2s[0].kind === "notvp" && sev2s[0].lines.length <= 6,
+      good = r.lines.length >= 55 && r.stats.ok >= 45 && !sev2.length && strictOk && e && e.vp >= 0 && e.by === "sides" && e.dev > 10 && e.dev < 25;
+    console.log(`набросок пистолета: линий ${r.lines.length}, сходятся ${r.stats.ok}, ошибок ${sev2.length}; по трём точкам: точек ${r3.vps.length}, ${sev2s.map((i) => i.title).join("; ") || "ошибок нет"}; кольцо вручную: ${e ? `повёрнуто на ${Math.round(e.dev)}° (${e.state})` : "не подогнано"} — ${good ? "верно" : "НЕВЕРНО: " + sev2.map((i) => i.title).join("; ")}`);
     good || (falseAlarm += 100);
   }
   // Пороги: ложных тревог не больше 4%, найдено не меньше половины ошибок (часть ошибок на синтетических

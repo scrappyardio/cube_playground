@@ -642,8 +642,18 @@ try {
   await page.evaluate(() => (window.__prevWhole = window.perspectiveWhole.result));
   await page.setInputFiles("#whFile", path.join(root, "tests/fixtures/user-gun.png"));
   await page.waitForFunction(() => window.perspectiveWhole.result && window.perspectiveWhole.result !== window.__prevWhole && !window.perspectiveWhole.pending, null, { timeout: 60000 });
-  const gun = await page.evaluate(() => { const r = window.perspectiveWhole.result; return { n: r.lines.length, ok: r.stats.ok, sev2: r.issues.filter((i) => i.sev === 2).length }; });
-  ok(gun.n >= 55 && gun.ok >= 45 && gun.sev2 === 0, `набросок пистолета: линий ${gun.n}, сходятся ${gun.ok}, ошибок ${gun.sev2}`);
+  // по умолчанию — по трём точкам схода: ровно три точки, скосы корпуса и рукояти — «не идут в три точки»
+  const gun3 = await page.evaluate(() => { const r = window.perspectiveWhole.result, s2 = r.issues.filter((i) => i.sev === 2); return { vps: r.vps.length, kinds: s2.map((i) => i.kind), pressed: document.getElementById("whStrict").getAttribute("aria-pressed") }; });
+  ok(gun3.pressed === "true" && gun3.vps === 3 && gun3.kinds.join() === "notvp", `пистолет по трём точкам схода: точек ${gun3.vps}, ошибки: ${gun3.kinds.join(", ")}`);
+  // кнопка «3 точки схода» выключена: скосы — наклонные направления (заметки), ложных ошибок нет
+  await page.evaluate(() => (window.__prevWhole = window.perspectiveWhole.result));
+  await page.click("#whStrict");
+  await page.waitForFunction(() => window.perspectiveWhole.result && window.perspectiveWhole.result !== window.__prevWhole && !window.perspectiveWhole.pending, null, { timeout: 60000 });
+  const gun = await page.evaluate(() => { const r = window.perspectiveWhole.result; return { n: r.lines.length, ok: r.stats.ok, vps: r.vps.length, sev2: r.issues.filter((i) => i.sev === 2).length }; });
+  ok(gun.n >= 55 && gun.ok >= 45 && gun.sev2 === 0 && gun.vps > 3, `набросок пистолета с наклонными направлениями: линий ${gun.n}, сходятся ${gun.ok}, точек ${gun.vps}, ошибок ${gun.sev2}`);
+  await page.evaluate(() => (window.__prevWhole = window.perspectiveWhole.result));
+  await page.click("#whStrict");
+  await page.waitForFunction(() => window.perspectiveWhole.result && window.perspectiveWhole.result !== window.__prevWhole && !window.perspectiveWhole.pending, null, { timeout: 60000 });
   // отметить кольцо на стволе вручную: E, 9 щелчков по контуру, Enter
   await page.keyboard.press("e");
   ok(await page.evaluate(() => Array.isArray(window.perspectiveWhole.marking)), "E — режим отметки эллипса");

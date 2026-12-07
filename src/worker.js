@@ -3248,6 +3248,8 @@
         len: l.len,
         d: l.d,
         hidden: !!l.hidden,
+        // прямой кусок изогнутого штриха (скоба, дуга, спуск) — не ребро
+        curve: !!(l.members && l.members.length && l.members.every((j) => m[j] && m[j].fromCurve)),
         h: h.map((x) => x / n),
         mid: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2],
         hl: l.len / sc / 2,
@@ -3524,6 +3526,7 @@
         P.off = lev === null ? 0 : lev - h0;
         if (fits(e)) return;
         P.kind = "off";
+        P.offFar = e.max > 2.2; // далеко от горизонта (ошибка), а не чуть в стороне (заметка)
         // точка посреди рисунка — скорее наклонное направление (скос, рукоять, крыша),
         // чем неточно нарисованные горизонтальные линии: это заметка, а не ошибка
         // (внутри рамки своего же предмета: у горизонтальных рёбер, уходящих вглубь, так не бывает)
@@ -3662,6 +3665,67 @@
           });
       }
     }
+    // Только три точки схода (по умолчанию): две на горизонте и вертикали. Группы линий, сошедшиеся в свою
+    // точку вне горизонта (наклонное направление, точка далеко ниже / выше горизонта; вертикали одной коробки,
+    // сгруппированные отдельно, остаются вертикалями),
+    // своей точкой не объясняются: их линии — ошибка «не идёт ни в одну из трёх точек схода».
+    let strictErr = [];
+    if (opt.strict3 !== !1 && res.vps.length) {
+      // точка чуть в стороне от горизонта — неточность руки (заметка), её линии остаются при ней
+      // параллельные линии почти вдоль горизонта (до 10°) — направление «вдоль картины», не лишнее
+      let hn2 = res.horizon && res.horizon.n,
+        nearFront = (P) => !P.pt && hn2 && Math.abs(P.dir[0] * hn2[0] + P.dir[1] * hn2[1]) < Math.sin(Math.PI / 18),
+        // в ошибку — только весомые группы (4+ линии, суммарно от 30% размера рисунка)
+        isHeavy = (P) => P.len >= 0.3 * diag && P.n >= 4,
+        // наклонная группа убирается всегда (мелкая — просто не проверяется); точка далеко от горизонта —
+        // только весомая: у мелкой остаётся своя точка и ошибка «точка ниже / выше горизонта»
+        // сцена — есть горизонт: две точки на нём и вертикали; иначе (куб, повёрнутый как угодно, без «пола») —
+        // три самых весомых направления, остальные лишние
+        scene = res.vps.filter((P) => P.kind === "hor").length >= 2 && res.vps.some((P) => P.kind === "vert"),
+        top3 = new Set(
+          res.vps
+            .slice()
+            .sort((x, y) => y.len - x.len)
+            .slice(0, 3)
+            .map((P) => P.k),
+        ),
+        drop = new Set(
+          res.vps
+            .filter((P) => (scene ? (P.kind === "incl" && !nearFront(P)) || (P.kind === "off" && P.offFar && isHeavy(P)) : !top3.has(P.k) && P.kind !== "vert" && P.kind !== "vert2"))
+            .map((P) => P.k),
+        ),
+        heavy = new Set([...drop].filter((k) => isHeavy(res.vps[k])));
+      if (drop.size && drop.size < res.vps.length) {
+        let keepK = res.vps.map((P) => P.k).filter((k) => !drop.has(k)),
+          remap = new Map(keepK.map((k, j) => [k, j])),
+          keepV = keepK.map((k) => vps[k]);
+        res.issues = res.issues.filter((it) => !((it.kind === "incl" || it.kind === "offhor") && it.vps && it.vps.some((k) => drop.has(k))));
+        res.issues.forEach((it) => it.vps && (it.vps = it.vps.filter((k) => remap.has(k)).map((k) => remap.get(k))));
+        vps = keepV;
+        res.vps = keepK.map((k, j) => ({ ...res.vps[k], k: j }));
+        vert && (vert = res.vps.find((P) => P.kind === "vert") || null);
+        for (let l of lines) {
+          let was = l.vp,
+            wasDropped = drop.has(was) && (l.state === "ok" || l.state === "free"),
+            // кусок изогнутого штриха и короткая деталь (скоба, спуск — до 8% рисунка) в три точки схода
+            // идти не обязаны: они остаются непроверенными, но своей точки схода не получают
+            wasHeavy = wasDropped && heavy.has(was) && !L[l.id].curve && L[l.id].len >= 0.08 * diag;
+          if (l.state === "short") {
+            let c = pick(L[l.id], vps);
+            Object.assign(l, { vp: c.k >= 0 && c.r <= 1 ? c.k : -1, r: c.r, ang: (Math.asin(c.s) * 180) / Math.PI });
+            continue;
+          }
+          let c = pick(L[l.id], vps);
+          Object.assign(l, { vp: c.k, r: c.r, ang: (Math.asin(c.s) * 180) / Math.PI });
+          if (c.k >= 0 && c.r <= 1) {
+            l.state === "free" || wasDropped ? (l.state = "ok") : 0;
+            continue;
+          }
+          if (wasHeavy) (l.state = "err"), (l.strict = !0), strictErr.push(l);
+          else (l.state === "ok" || wasDropped) && (l.state = "free");
+        }
+      }
+    }
     // линии мимо точки схода
     let ends = L.filter((l) => l.use).flatMap((l) => [
         { p: l.a, i: l.id },
@@ -3689,6 +3753,15 @@
       }
       l.state = l.r > 1.6 ? "err" : "warn";
       // поворачиваем вокруг конца, который держится за остальной рисунок (угол)
+      let [piv, oth] = nearEnd(l.a, l.id) <= nearEnd(l.b, l.id) ? [l.a, l.b] : [l.b, l.a],
+        dir = P.pt ? bt([P.pt[0] - piv[0], P.pt[1] - piv[1]]) : P.dir;
+      (oth[0] - piv[0]) * dir[0] + (oth[1] - piv[1]) * dir[1] < 0 && (dir = [-dir[0], -dir[1]]);
+      l.fix = { p: piv, q: [piv[0] + dir[0] * l.len, piv[1] + dir[1] * l.len] };
+    }
+    // как надо для линий вне трёх точек: от угла, за который линия держится, — в ближайшую из трёх точек
+    for (let l of strictErr) {
+      let P = res.vps[l.vp];
+      if (!P) continue;
       let [piv, oth] = nearEnd(l.a, l.id) <= nearEnd(l.b, l.id) ? [l.a, l.b] : [l.b, l.a],
         dir = P.pt ? bt([P.pt[0] - piv[0], P.pt[1] - piv[1]]) : P.dir;
       (oth[0] - piv[0]) * dir[0] + (oth[1] - piv[1]) * dir[1] < 0 && (dir = [-dir[0], -dir[1]]);
@@ -3786,14 +3859,27 @@
       }),
     );
     let errs = lines.filter((l) => l.state === "err"),
+      errMiss = errs.filter((l) => !l.strict),
+      errOut = errs.filter((l) => l.strict),
       warns = lines.filter((l) => l.state === "warn");
-    errs.length &&
+    errOut.length &&
+      res.issues.unshift({
+        sev: 2,
+        kind: "notvp",
+        title:
+          errOut.length === 1
+            ? "Линия не идёт ни в одну из трёх точек схода"
+            : `${errOut.length} ${plural(errOut.length, "линия не идёт", "линии не идут", "линий не идут")} ни в одну из трёх точек схода`,
+        text: "Проверка по трём точкам схода: две на горизонте и вертикали. Эти линии сходятся в свою, лишнюю точку — их наклон не согласован с остальным рисунком. Пунктир показывает, как линия шла бы в ближайшую из трёх точек. Если это задуманная наклонная деталь (скос, рукоять, крыша), выключи кнопку «3 точки схода».",
+        lines: errOut.map((l) => l.id),
+      });
+    errMiss.length &&
       res.issues.unshift({
         sev: 2,
         kind: "miss",
-        title: errs.length === 1 ? "Одна линия не сходится в точку схода" : `${errs.length} ${plural(errs.length, "линия", "линии", "линий")} не сходятся в точки схода`,
+        title: errMiss.length === 1 ? "Одна линия не сходится в точку схода" : `${errMiss.length} ${plural(errMiss.length, "линия", "линии", "линий")} не сходятся в точки схода`,
         text: "Красные линии почти идут в точку схода своего направления, но проходят мимо. Пунктир показывает, как линия должна идти от угла, за который она держится.",
-        lines: errs.map((l) => l.id),
+        lines: errMiss.map((l) => l.id),
       });
     warns.length &&
       res.issues.push({

@@ -495,6 +495,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
           <label class="file" title="Выбрать картинку на диске"><svg viewBox="0 0 20 20"><path d="M3.5 6.5v9h13v-9h-6l-1.5-2h-5.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>Файл…</span><input type="file" id="whFile" accept="image/*" hidden></label>
         </div>
         <div class="grp" role="group" aria-label="Что нарисовано">
+          <button id="whStrict" aria-pressed="true" title="Проверять по трём точкам схода: две на горизонте и вертикали. Линии, которые сходятся в свою, четвёртую точку, — ошибка. Выключи, если на рисунке задуманы наклонные детали (крыша, скос)"><svg viewBox="0 0 20 20"><path d="M2 7h16 M4 7l6 9 M16 7l-6 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="2.5" cy="7" r="1.6" fill="currentColor"/><circle cx="17.5" cy="7" r="1.6" fill="currentColor"/><circle cx="10" cy="17" r="1.6" fill="currentColor"/></svg><span>3 точки схода</span></button>
           <button id="whCubes" aria-pressed="false" title="На рисунке кубы: восстановить камеру по точкам схода и проверить, что все рёбра в пространстве равны"><svg viewBox="0 0 20 20"><path d="M10 2.8l6.2 3.4v7.6L10 17.2l-6.2-3.4V6.2z M3.8 6.2L10 9.6l6.2-3.4 M10 9.6v7.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg><span>Кубы</span></button>
         </div>
         <div class="grp" role="group" aria-label="Эллипсы">
@@ -552,6 +553,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
           <li><b>Красная линия</b> почти идёт в точку схода своего направления, но мимо; зелёный пунктир — как она должна идти от угла. <b>Оранжевая</b> — чуть мимо. <b>Серая</b> — направление, с которым сравнить нечего.</li>
           <li><b>Эллипс не нашёлся или нашёлся не тот?</b> Нажми «Отметить эллипс» (<kbd>E</kbd>), щёлкни 5 и больше точек по его контуру и нажми <kbd>Enter</kbd>. Программа подгонит эллипс и проверит его по оси цилиндра — по линиям его сторон.</li>
           <li><b>Эллипсы</b> — основания цилиндров. Короткая ось эллипса идёт вдоль оси цилиндра, в ту же точку схода, что и его стороны. Почти круглые эллипсы показываются пунктиром без оценки: у них ось не определить.</li>
+          <li><b>3 точки схода</b> (кнопка над листом, включена): рисунок проверяется по двум точкам на горизонте и вертикалям. Линии, которые сходятся в свою, лишнюю точку, — ошибка; пунктир показывает, как линия шла бы в ближайшую из трёх. Выключи кнопку, если наклонные детали задуманы (крыша, скос) — тогда они станут заметкой «наклонное направление».</li>
           <li><b>Коробки целиком.</b> Три направления рёбер коробки перпендикулярны, поэтому по трём точкам схода восстанавливается камера, а по ней — настоящие длины рёбер. Над рамкой коробки — их отношение. Если точки схода не дают прямых углов, такую коробку не увидеть ни с какой точки — это ошибка.</li>
           <li><b>Кубы</b> (кнопка над листом): у куба все рёбра равны. Если отношение длин больше 1,35 — «не куб»: какое-то направление вытянуто. Проверка строгая, когда нарисованы все 12 рёбер, включая невидимые.</li>
           <li>Референс только для сравнения глазами: проверяется твой рисунок сам по себе.</li>
@@ -3831,6 +3833,8 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
         len: l.len,
         d: l.d,
         hidden: !!l.hidden,
+        // прямой кусок изогнутого штриха (скоба, дуга, спуск) — не ребро
+        curve: !!(l.members && l.members.length && l.members.every((j) => m[j] && m[j].fromCurve)),
         h: h.map((x) => x / n),
         mid: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2],
         hl: l.len / sc / 2,
@@ -4107,6 +4111,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
         P.off = lev === null ? 0 : lev - h0;
         if (fits(e)) return;
         P.kind = "off";
+        P.offFar = e.max > 2.2; // далеко от горизонта (ошибка), а не чуть в стороне (заметка)
         // точка посреди рисунка — скорее наклонное направление (скос, рукоять, крыша),
         // чем неточно нарисованные горизонтальные линии: это заметка, а не ошибка
         // (внутри рамки своего же предмета: у горизонтальных рёбер, уходящих вглубь, так не бывает)
@@ -4245,6 +4250,67 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
           });
       }
     }
+    // Только три точки схода (по умолчанию): две на горизонте и вертикали. Группы линий, сошедшиеся в свою
+    // точку вне горизонта (наклонное направление, точка далеко ниже / выше горизонта; вертикали одной коробки,
+    // сгруппированные отдельно, остаются вертикалями),
+    // своей точкой не объясняются: их линии — ошибка «не идёт ни в одну из трёх точек схода».
+    let strictErr = [];
+    if (opt.strict3 !== !1 && res.vps.length) {
+      // точка чуть в стороне от горизонта — неточность руки (заметка), её линии остаются при ней
+      // параллельные линии почти вдоль горизонта (до 10°) — направление «вдоль картины», не лишнее
+      let hn2 = res.horizon && res.horizon.n,
+        nearFront = (P) => !P.pt && hn2 && Math.abs(P.dir[0] * hn2[0] + P.dir[1] * hn2[1]) < Math.sin(Math.PI / 18),
+        // в ошибку — только весомые группы (4+ линии, суммарно от 30% размера рисунка)
+        isHeavy = (P) => P.len >= 0.3 * diag && P.n >= 4,
+        // наклонная группа убирается всегда (мелкая — просто не проверяется); точка далеко от горизонта —
+        // только весомая: у мелкой остаётся своя точка и ошибка «точка ниже / выше горизонта»
+        // сцена — есть горизонт: две точки на нём и вертикали; иначе (куб, повёрнутый как угодно, без «пола») —
+        // три самых весомых направления, остальные лишние
+        scene = res.vps.filter((P) => P.kind === "hor").length >= 2 && res.vps.some((P) => P.kind === "vert"),
+        top3 = new Set(
+          res.vps
+            .slice()
+            .sort((x, y) => y.len - x.len)
+            .slice(0, 3)
+            .map((P) => P.k),
+        ),
+        drop = new Set(
+          res.vps
+            .filter((P) => (scene ? (P.kind === "incl" && !nearFront(P)) || (P.kind === "off" && P.offFar && isHeavy(P)) : !top3.has(P.k) && P.kind !== "vert" && P.kind !== "vert2"))
+            .map((P) => P.k),
+        ),
+        heavy = new Set([...drop].filter((k) => isHeavy(res.vps[k])));
+      if (drop.size && drop.size < res.vps.length) {
+        let keepK = res.vps.map((P) => P.k).filter((k) => !drop.has(k)),
+          remap = new Map(keepK.map((k, j) => [k, j])),
+          keepV = keepK.map((k) => vps[k]);
+        res.issues = res.issues.filter((it) => !((it.kind === "incl" || it.kind === "offhor") && it.vps && it.vps.some((k) => drop.has(k))));
+        res.issues.forEach((it) => it.vps && (it.vps = it.vps.filter((k) => remap.has(k)).map((k) => remap.get(k))));
+        vps = keepV;
+        res.vps = keepK.map((k, j) => ({ ...res.vps[k], k: j }));
+        vert && (vert = res.vps.find((P) => P.kind === "vert") || null);
+        for (let l of lines) {
+          let was = l.vp,
+            wasDropped = drop.has(was) && (l.state === "ok" || l.state === "free"),
+            // кусок изогнутого штриха и короткая деталь (скоба, спуск — до 8% рисунка) в три точки схода
+            // идти не обязаны: они остаются непроверенными, но своей точки схода не получают
+            wasHeavy = wasDropped && heavy.has(was) && !L[l.id].curve && L[l.id].len >= 0.08 * diag;
+          if (l.state === "short") {
+            let c = pick(L[l.id], vps);
+            Object.assign(l, { vp: c.k >= 0 && c.r <= 1 ? c.k : -1, r: c.r, ang: (Math.asin(c.s) * 180) / Math.PI });
+            continue;
+          }
+          let c = pick(L[l.id], vps);
+          Object.assign(l, { vp: c.k, r: c.r, ang: (Math.asin(c.s) * 180) / Math.PI });
+          if (c.k >= 0 && c.r <= 1) {
+            l.state === "free" || wasDropped ? (l.state = "ok") : 0;
+            continue;
+          }
+          if (wasHeavy) (l.state = "err"), (l.strict = !0), strictErr.push(l);
+          else (l.state === "ok" || wasDropped) && (l.state = "free");
+        }
+      }
+    }
     // линии мимо точки схода
     let ends = L.filter((l) => l.use).flatMap((l) => [
         { p: l.a, i: l.id },
@@ -4272,6 +4338,15 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       }
       l.state = l.r > 1.6 ? "err" : "warn";
       // поворачиваем вокруг конца, который держится за остальной рисунок (угол)
+      let [piv, oth] = nearEnd(l.a, l.id) <= nearEnd(l.b, l.id) ? [l.a, l.b] : [l.b, l.a],
+        dir = P.pt ? bt([P.pt[0] - piv[0], P.pt[1] - piv[1]]) : P.dir;
+      (oth[0] - piv[0]) * dir[0] + (oth[1] - piv[1]) * dir[1] < 0 && (dir = [-dir[0], -dir[1]]);
+      l.fix = { p: piv, q: [piv[0] + dir[0] * l.len, piv[1] + dir[1] * l.len] };
+    }
+    // как надо для линий вне трёх точек: от угла, за который линия держится, — в ближайшую из трёх точек
+    for (let l of strictErr) {
+      let P = res.vps[l.vp];
+      if (!P) continue;
       let [piv, oth] = nearEnd(l.a, l.id) <= nearEnd(l.b, l.id) ? [l.a, l.b] : [l.b, l.a],
         dir = P.pt ? bt([P.pt[0] - piv[0], P.pt[1] - piv[1]]) : P.dir;
       (oth[0] - piv[0]) * dir[0] + (oth[1] - piv[1]) * dir[1] < 0 && (dir = [-dir[0], -dir[1]]);
@@ -4369,14 +4444,27 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       }),
     );
     let errs = lines.filter((l) => l.state === "err"),
+      errMiss = errs.filter((l) => !l.strict),
+      errOut = errs.filter((l) => l.strict),
       warns = lines.filter((l) => l.state === "warn");
-    errs.length &&
+    errOut.length &&
+      res.issues.unshift({
+        sev: 2,
+        kind: "notvp",
+        title:
+          errOut.length === 1
+            ? "Линия не идёт ни в одну из трёх точек схода"
+            : `${errOut.length} ${plural(errOut.length, "линия не идёт", "линии не идут", "линий не идут")} ни в одну из трёх точек схода`,
+        text: "Проверка по трём точкам схода: две на горизонте и вертикали. Эти линии сходятся в свою, лишнюю точку — их наклон не согласован с остальным рисунком. Пунктир показывает, как линия шла бы в ближайшую из трёх точек. Если это задуманная наклонная деталь (скос, рукоять, крыша), выключи кнопку «3 точки схода».",
+        lines: errOut.map((l) => l.id),
+      });
+    errMiss.length &&
       res.issues.unshift({
         sev: 2,
         kind: "miss",
-        title: errs.length === 1 ? "Одна линия не сходится в точку схода" : `${errs.length} ${plural(errs.length, "линия", "линии", "линий")} не сходятся в точки схода`,
+        title: errMiss.length === 1 ? "Одна линия не сходится в точку схода" : `${errMiss.length} ${plural(errMiss.length, "линия", "линии", "линий")} не сходятся в точки схода`,
         text: "Красные линии почти идут в точку схода своего направления, но проходят мимо. Пунктир показывает, как линия должна идти от угла, за который она держится.",
-        lines: errs.map((l) => l.id),
+        lines: errMiss.map((l) => l.id),
       });
     warns.length &&
       res.issues.push({
@@ -10932,6 +11020,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     alpha: 0.45,
     show: { vp: !0, hor: !0, lines: !0, fix: !0, boxes: !1 },
     cubes: !1, // на рисунке кубы: коробка с неравными рёбрами в пространстве — ошибка
+    strict3: !0, // только три точки схода: две на горизонте и вертикали; остальные направления — ошибка
     refT: { dx: 0, dy: 0, k: 1 }, // сдвиг и масштаб референса в режиме «поверх»
   };
   try {
@@ -11099,7 +11188,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
   }
   function analyze() {
     if (!drw || !drw.strokes.length) return;
-    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h, skel: drw.skel, ink: drw.ink, userEll: drw.userEll, cubes: !!S.cubes } };
+    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h, skel: drw.skel, ink: drw.ink, userEll: drw.userEll, cubes: !!S.cubes, strict3: S.strict3 !== !1 } };
     (lastJob = job), (busy = !0), (pending = !0), status("Ищу точки схода и горизонт…"), report();
     const w = getWorker();
     w ? w.postMessage(job) : runLocal(job);
@@ -11454,6 +11543,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     $("whAlpha").hidden = $("whAlign").hidden = !(ref && drw && S.view === "over");
     $("whAlpha").value = S.alpha;
     $("whCubes").setAttribute("aria-pressed", !!S.cubes);
+    $("whStrict").setAttribute("aria-pressed", S.strict3 !== !1);
     $("whEmpty").hidden = !!(ref || drw);
     for (const [id, k] of [["whLVp", "vp"], ["whLHor", "hor"], ["whLLines", "lines"], ["whLFix", "fix"], ["whLBoxes", "boxes"]]) $(id).setAttribute("aria-pressed", !!S.show[k]);
     badge();
@@ -11522,6 +11612,7 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
     drw.userEll.push(marking.map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10])), (marking = null), saveUE(drw), markUI(), analyze();
   };
   $("whCubes").onclick = () => ((S.cubes = !S.cubes), save(), ui(), analyze());
+  $("whStrict").onclick = () => ((S.strict3 = S.strict3 === !1), save(), ui(), analyze());
   $("whMark").onclick = markStart;
   $("whMarkDone").onclick = markDone;
   $("whMarkClr").onclick = () => drw && ((drw.userEll = []), saveUE(drw), markUI(), analyze());
