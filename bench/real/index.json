@@ -1,7 +1,69 @@
 [
-  {"file": "cubes_pair.png", "marked": "cubes_pair_marked.png", "cubes": true, "bad": true, "note": "левый куб верный; правый — не куб: нижняя грань должна быть выше (красная правка автора)"},
-  {"file": "cube_crossed.png", "marked": "cube_crossed_marked.png", "cubes": true, "bad": true, "note": "перечёркнут автором: куб построен неверно"},
-  {"file": "cubes.png", "cubes": true, "bad": null, "note": "лист из пяти кубов, у каждого своя камера; пометок нет"},
-  {"file": "cabinet.png", "cubes": false, "bad": null, "note": "тумба с ящиком; пометок нет"},
-  {"file": "gun.png", "cubes": false, "bad": null, "note": "пистолет (крупнее, чем tests/fixtures/user-gun.png); пометок нет"}
+ {
+  "file": "cubes_pair.png",
+  "marked": "cubes_pair_marked.png",
+  "cubes": true,
+  "bad": true,
+  "note": "левый куб верный; правый — не куб: нижняя грань должна быть выше (красная правка автора)"
+ },
+ {
+  "file": "cube_crossed.png",
+  "marked": "cube_crossed_marked.png",
+  "cubes": true,
+  "bad": true,
+  "note": "перечёркнут автором: куб построен неверно"
+ },
+ {
+  "file": "cubes.png",
+  "cubes": true,
+  "bad": null,
+  "note": "лист из пяти кубов, у каждого своя камера; пометок нет"
+ },
+ {
+  "file": "cabinet.png",
+  "cubes": false,
+  "bad": null,
+  "note": "тумба с ящиком; пометок нет"
+ },
+ {
+  "file": "gun.png",
+  "cubes": false,
+  "bad": null,
+  "note": "пистолет (крупнее, чем tests/fixtures/user-gun.png); пометок нет"
+ },
+ {
+  "file": "ref/a1_drw.png",
+  "ref": "ref/a1_ref.png",
+  "cubes": true,
+  "bad": null,
+  "note": "куб по 3D-референсу; оценки автора пока нет"
+ },
+ {
+  "file": "ref/a2_drw.png",
+  "ref": "ref/a2_ref.png",
+  "cubes": true,
+  "bad": null,
+  "note": "куб по 3D-референсу; оценки автора пока нет"
+ },
+ {
+  "file": "ref/a3_drw.png",
+  "ref": "ref/a3_ref.png",
+  "cubes": true,
+  "bad": null,
+  "note": "куб по 3D-референсу; оценки автора пока нет"
+ },
+ {
+  "file": "ref/a4_drw.png",
+  "ref": "ref/a4_ref.png",
+  "cubes": true,
+  "bad": null,
+  "note": "куб по 3D-референсу; оценки автора пока нет"
+ },
+ {
+  "file": "ref/a5_drw.png",
+  "ref": "ref/a5_ref.png",
+  "cubes": true,
+  "bad": null,
+  "note": "куб по 3D-референсу; оценки автора пока нет"
+ }
 ]
