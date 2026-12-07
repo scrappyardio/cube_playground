@@ -98,7 +98,7 @@
     let v;
     try {
       const data = cv.getContext("2d", { willReadFrequently: !0 }).getImageData(0, 0, cv.width, cv.height);
-      v = Vectorize.vectorize(data, { keepEdge: !0, maxEdges: 3000 });
+      v = Vectorize.vectorize(data, { keepEdge: !0, maxEdges: 3000, skeleton: !0 });
     } catch (e) {
       return status("Не получилось распознать картинку: " + ((e && e.message) || e), !0);
     }
@@ -112,6 +112,8 @@
         !0,
       );
     drw.strokes = v.strokes.map((pts) => ({ pts, hidden: !1 }));
+    // скелет картинки — для поиска эллипсов (наброски колец распознавание режет на мелкие куски)
+    drw.skel = v.skel;
     drw.strokeWidth = v.strokeWidth;
     analyze();
   }
@@ -163,7 +165,7 @@
   }
   function analyze() {
     if (!drw || !drw.strokes.length) return;
-    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h } };
+    const job = { id: ++jobId, strokes: drw.strokes, opt: { whole: !0, w: drw.w, h: drw.h, skel: drw.skel } };
     (lastJob = job), (busy = !0), (pending = !0), status("Ищу точки схода и горизонт…"), report();
     const w = getWorker();
     w ? w.postMessage(job) : runLocal(job);
@@ -330,10 +332,35 @@
     // линии рисунка
     if (S.show.lines)
       for (const l of res.lines) {
-        if (l.state === "short") continue;
-        const on = inSel(l),
+        const on = inSel(l);
+        // короткие линии — тонко: в цвет точки схода, если в неё идут, иначе бледно
+        if (l.state === "short") {
+          seg(l.a, l.b, l.vp >= 0 ? vpColor(l.vp) : col.faint, 1.4, null, on ? 0.75 : 0.15);
+          continue;
+        }
+        const
           c = l.state === "err" ? col.bad : l.state === "warn" ? col.warn : l.state === "ok" ? vpColor(l.vp) : col.faint;
         seg(l.a, l.b, c, l.state === "err" ? 3.4 : l.state === "warn" ? 3 : 2.4, null, on ? 1 : 0.18);
+      }
+    // эллипсы — основания цилиндров
+    if (S.show.lines)
+      for (const e of res.ellipses || []) {
+        const on = !sel || (sel.ells && sel.ells.has(e.i)) || (sel.vps && sel.vps.has(e.vp)),
+          c = e.state === "err" ? col.bad : e.state === "ok" ? vpColor(e.vp) : col.muted;
+        ctx.beginPath(), ctx.ellipse(e.c[0], e.c[1], e.a, e.b, e.ang, 0, 2 * Math.PI);
+        (ctx.strokeStyle = c), (ctx.lineWidth = px(e.state === "err" ? 3 : 2.2)), ctx.setLineDash(e.state === "ok" || e.state === "err" ? [] : [5, 4].map(px));
+        (ctx.globalAlpha = on ? 1 : 0.2), ctx.stroke(), ctx.setLineDash([]), (ctx.globalAlpha = 1);
+        // короткая ось — к точке схода оси цилиндра
+        if (S.show.vp && e.vp >= 0 && on) {
+          const P = res.vps[e.vp],
+            m = [-Math.sin(e.ang), Math.cos(e.ang)];
+          seg([e.c[0] - m[0] * e.b * 1.4, e.c[1] - m[1] * e.b * 1.4], [e.c[0] + m[0] * e.b * 1.4, e.c[1] + m[1] * e.b * 1.4], c, 1.4, [3, 3]);
+          P.pt ? seg(e.c, P.pt, c, 1, [6, 5], 0.45) : seg(e.c, [e.c[0] + P.dir[0] * big, e.c[1] + P.dir[1] * big], c, 1, [6, 5], 0.45);
+        }
+        if (S.show.fix && e.state === "err" && on) {
+          ctx.beginPath(), ctx.ellipse(e.c[0], e.c[1], e.a, e.b, e.fixAng, 0, 2 * Math.PI);
+          (ctx.strokeStyle = col.answer), (ctx.lineWidth = px(2.2)), ctx.setLineDash([7, 5].map(px)), ctx.stroke(), ctx.setLineDash([]);
+        }
       }
     // как надо: от угла в точку схода
     if (S.show.fix)
@@ -414,7 +441,9 @@
         ${st.warn ? `<li><i style="background:${col.warn}"></i>чуть мимо: ${st.warn}</li>` : ""}
         ${st.free ? `<li><i style="background:${col.faint}"></i>не с чем сравнить: ${st.free}</li>` : ""}
         <li>${esc(persp)}${horTxt ? " · " + esc(horTxt) : ""}</li>
-        ${res.curves ? `<li>кривые линии (эллипсы, дуги) пока не проверяю: ${res.curves}</li>` : ""}
+        ${st.ell ? `<li><i style="background:${col.muted};border-radius:50%"></i>эллипсы (основания цилиндров): ${st.ell}${st.ellErr ? `, повёрнуты неверно: ${st.ellErr}` : st.ellOk ? `, верно повёрнуты: ${st.ellOk}` : ""}</li>` : ""}
+        ${st.short ? `<li>коротких штрихов (тонко): ${st.short}</li>` : ""}
+        ${res.curves ? `<li>другие кривые (дуги, скобы) не проверяю: ${res.curves}</li>` : ""}
       </ul>${drw.demo ? `<p class="small">Это пример: в нём одно ребро нарочно идёт мимо точки схода.</p>` : ""}`;
     const iss = res.issues;
     $("whIssuesCard").hidden = !1;
@@ -422,7 +451,7 @@
       ? iss
           .map(
             (i, k) =>
-              `<li class="issue" data-k="${k}" data-sev="${i.sev}"${i.lines || i.vps ? " data-lines" : ""}><h3><span class="sevtag">${i.sev >= 2 ? "ошибка" : "заметка"}</span>${esc(i.title)}</h3><p>${esc(i.text || "")}</p></li>`,
+              `<li class="issue" data-k="${k}" data-sev="${i.sev}"${i.lines || i.vps || i.ells ? " data-lines" : ""}><h3><span class="sevtag">${i.sev >= 2 ? "ошибка" : "заметка"}</span>${esc(i.title)}</h3><p>${esc(i.text || "")}</p></li>`,
           )
           .join("")
       : `<li class="issue" data-sev="0"><h3>Всё сходится</h3><p>Все проверяемые линии идут в свои точки схода, точки схода — на одном горизонте.</p></li>`;
@@ -475,8 +504,8 @@
     const li = e.target.closest(".issue[data-k]");
     if (!li || !res) return;
     const i = res.issues[+li.dataset.k];
-    if (!i || (!i.lines && !i.vps)) return;
-    sel && sel.issue === +li.dataset.k ? setSel(null) : setSel({ issue: +li.dataset.k, lines: new Set(i.lines || []), vps: new Set(i.vps || []) });
+    if (!i || (!i.lines && !i.vps && !i.ells)) return;
+    sel && sel.issue === +li.dataset.k ? setSel(null) : setSel({ issue: +li.dataset.k, lines: new Set(i.lines || []), vps: new Set(i.vps || []), ells: new Set(i.ells || []) });
   });
   $("whVps").addEventListener("mouseover", (e) => {
     const li = e.target.closest("li[data-k]");

@@ -631,7 +631,16 @@ try {
   await page.click("#whClrDrw");
   await page.click("#whClrRef");
   ok(await page.locator("#whEmpty").isVisible(), "убрать картинки — снова подсказка");
-  // пример по кнопке
+  // настоящий набросок (пистолет с цилиндрами) файлом: линии распознаны, ложных ошибок нет
+  await page.click("#whSlotDrw");
+  await page.evaluate(() => (window.__prevWhole = window.perspectiveWhole.result));
+  await page.setInputFiles("#whFile", path.join(root, "tests/fixtures/user-gun.png"));
+  await page.waitForFunction(() => window.perspectiveWhole.result && window.perspectiveWhole.result !== window.__prevWhole && !window.perspectiveWhole.pending, null, { timeout: 60000 });
+  const gun = await page.evaluate(() => { const r = window.perspectiveWhole.result; return { n: r.lines.length, ok: r.stats.ok, ell: r.ellipses.length, sev2: r.issues.filter((i) => i.sev === 2).length }; });
+  ok(gun.n >= 55 && gun.ok >= 45 && gun.ell >= 1 && gun.sev2 === 0, `набросок пистолета: линий ${gun.n}, сходятся ${gun.ok}, эллипсов ${gun.ell}, ошибок ${gun.sev2}`);
+  if (shots) await page.screenshot({ path: path.join(shots, "15-whole-gun.png") });
+  // пример по кнопке (она — в подсказке пустого листа)
+  await page.click("#whClrDrw");
   await page.click("#whDemo");
   await waitWhole();
   wr = await wRes();

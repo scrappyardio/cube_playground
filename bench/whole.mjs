@@ -40,6 +40,9 @@ export const SCENARIOS = {
   ok_visible_3pt: { bad: false, visible: true, pitch: -20 },
   bad_line_visible: { bad: true, line: true, visible: true },
   bad_horizon_visible: { bad: true, shift: 0.35, n: 4, visible: true },
+  // цилиндры рядом с коробками: стоячие и лежачие (ось вдоль ребра коробки)
+  ok_cylinders: { bad: false, visible: true, n: 2, cyl: 2, f: 1300 },
+  bad_ellipse: { bad: true, visible: true, n: 2, cyl: 2, badEll: true, f: 1300 },
 };
 
 // Сцена: камера на высоте глаз, коробки на полу перед ней.
@@ -131,6 +134,7 @@ export function makeScene(name, seed) {
       strokes.push(handLine(b.P[i], b.P[j], rng)), meta.push({ box: bi, i, j });
     }),
   );
+  if (sc.cyl) addCylinders(sc, rng, { proj, eye, oy: sc.pitch > 0 ? -250 : sc.pitch < 0 ? 0 : 250, yaw0, boxes, strokes, truth });
   if (sc.line) {
     // одно ребро повёрнуто вокруг своего конца на 4–8°
     let k;
@@ -149,6 +153,80 @@ export function makeScene(name, seed) {
   return { strokes, truth, boxes };
 }
 
+// Цилиндры: два основания (эллипсы, нарисованы целиком) и две стороны (касательные к обоим эллипсам).
+// Стоячие — ось вертикальна; лежачие — ось вдоль ребра первой коробки, у основания своя точка схода.
+function addCylinders(sc, rng, { proj, eye, oy, boxes, strokes, truth }) {
+  const ells = [];
+  for (let k = 0, tries = 0; k < sc.cyl && tries < 300; tries++) {
+    const lying = k % 2 === 1,
+      r = 0.25 + rng() * 0.25,
+      h = 0.8 + rng() * 1.4,
+      x = (rng() - 0.5) * 6,
+      z = 5 + rng() * 6;
+    // ось: вертикаль или направление ребра коробки (как у лежащей трубы вдоль ящика)
+    let c0, u, v, w;
+    if (!lying) (c0 = [x, 0, z]), (u = [0, 1, 0]), (v = [1, 0, 0]), (w = [0, 0, 1]);
+    else {
+      const B = boxes[0].X,
+        d = [B[1][0] - B[0][0], 0, B[1][2] - B[0][2]],
+        n = Math.hypot(d[0], d[2]);
+      (u = [d[0] / n, 0, d[2] / n]), (c0 = [x, r, z]), (v = [0, 1, 0]), (w = [u[2], 0, -u[0]]);
+    }
+    const circle = (t0) =>
+        Array.from({ length: 48 }, (_, i) => {
+          const t = (i / 48) * 2 * Math.PI,
+            X = [0, 1, 2].map((q) => c0[q] + u[q] * t0 + r * (Math.cos(t) * v[q] + Math.sin(t) * w[q])),
+            p = proj(X);
+          return [p[0], p[1] - oy];
+        }),
+      A = circle(0),
+      Bc = circle(h),
+      all = [...A, ...Bc],
+      xs = all.map((p) => p[0]),
+      ys = all.map((p) => p[1]),
+      bb = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    if (bb[0] < 50 || bb[1] < 50 || bb[2] > PAGE.w - 50 || bb[3] > PAGE.h - 50 || bb[2] - bb[0] < 50) continue;
+    if (boxes.some((o) => !(bb[2] + 25 < o.bb[0] || o.bb[2] + 25 < bb[0] || bb[3] + 25 < o.bb[1] || o.bb[3] + 25 < bb[1]))) continue;
+    // основание не почти круг и не почти отрезок — иначе по нему нечего проверить
+    const mA = A.reduce((g, p) => [g[0] + p[0] / 48, g[1] + p[1] / 48], [0, 0]),
+      rs = A.map((p) => Math.hypot(p[0] - mA[0], p[1] - mA[1])),
+      q = Math.min(...rs) / Math.max(...rs);
+    if (q > 0.7 || q < 0.15) continue;
+    boxes.push({ bb, cyl: !0 });
+    // стороны — образующие, на которых луч зрения касается цилиндра: нормаль ⟂ направлению на глаз
+    const gen = (t) => [0, 1, 2].map((q) => c0[q] + r * (Math.cos(t) * v[q] + Math.sin(t) * w[q])),
+      tang = (t) => {
+        const X = gen(t),
+          nrm = [0, 1, 2].map((q) => Math.cos(t) * v[q] + Math.sin(t) * w[q]);
+        return nrm[0] * X[0] + nrm[1] * (X[1] - eye) + nrm[2] * X[2];
+      },
+      ts = [];
+    for (let i = 0; i < 720; i++) {
+      const a = (i / 720) * 2 * Math.PI,
+        b = ((i + 1) / 720) * 2 * Math.PI;
+      if (Math.sign(tang(a)) !== Math.sign(tang(b))) ts.push((a + b) / 2);
+    }
+    if (ts.length !== 2) continue;
+    ells.push(A, Bc);
+    for (const t of ts) {
+      const P0 = proj(gen(t)),
+        P1 = proj(gen(t).map((x, q) => x + u[q] * h));
+      strokes.push(handLine([P0[0], P0[1] - oy], [P1[0], P1[1] - oy], rng));
+    }
+    k++;
+  }
+  if (sc.badEll && ells.length) {
+    // одно основание повёрнуто на 20–30° вокруг своего центра
+    const i = Math.floor(rng() * ells.length),
+      E = ells[i],
+      m = E.reduce((g, p) => [g[0] + p[0] / E.length, g[1] + p[1] / E.length], [0, 0]),
+      a = ((20 + rng() * 10) * Math.PI) / 180 * (rng() < 0.5 ? -1 : 1);
+    ells[i] = E.map((p) => [m[0] + (p[0] - m[0]) * Math.cos(a) - (p[1] - m[1]) * Math.sin(a), m[1] + (p[0] - m[0]) * Math.sin(a) + (p[1] - m[1]) * Math.cos(a)]);
+    truth.ell = m;
+  }
+  for (const E of ells) strokes.push({ pts: [...E, E[0]].map((p) => [p[0] + gauss(rng) * 0.4, p[1] + gauss(rng) * 0.4]), hidden: false });
+}
+
 // Найдена ли известная ошибка
 export function judge(c, r) {
   const sev2 = r.issues.filter((i) => i.sev === 2);
@@ -157,6 +235,10 @@ export function judge(c, r) {
     const t = c.truth.line,
       hit = r.lines.some((l) => l.state === "err" && [l.a, l.b].every((p) => distSeg(p, t.a, t.b) < 12));
     return { ok: hit, why: hit ? "" : "кривая линия не отмечена" };
+  }
+  if (c.truth.ell) {
+    const hit = (r.ellipses || []).some((e) => e.state === "err" && Math.hypot(e.c[0] - c.truth.ell[0], e.c[1] - c.truth.ell[1]) < 20);
+    return { ok: hit, why: hit ? "" : "повёрнутый эллипс не найден" };
   }
   const hit = r.issues.some((i) => (i.kind === "offhor" || i.kind === "lens") && i.sev >= 1);
   return { ok: hit, why: hit ? "" : "точка схода не на горизонте не найдена" };
@@ -195,6 +277,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`${name.padEnd(22)} ${String(n).padStart(2)}  ${String(good).padStart(5)}  ${(sum / n).toFixed(0).padStart(7)}  ${(vps / n).toFixed(1).padStart(5)}  ${ms.toFixed(0).padStart(4)}`);
   }
   console.log(`ИТОГО: ложные тревоги ${falseAlarm}/${nOk}, пропущенные ошибки ${missed}/${nBad}`);
+  // Рисунок пользователя (набросок пистолета с цилиндрами): раньше половина небрежных линий терялась,
+  // скос рукояти давал ложное «точка схода ниже горизонта», кольцо на стволе не находилось.
+  if (!only) {
+    const { analyzeImage } = await import("./wholeimg.mjs"),
+      { r } = analyzeImage(new URL("../tests/fixtures/user-gun.png", import.meta.url).pathname),
+      sev2 = r.issues.filter((i) => i.sev === 2),
+      good = r.lines.length >= 55 && r.stats.ok >= 45 && !sev2.length && r.ellipses.length >= 1;
+    console.log(`набросок пистолета: линий ${r.lines.length}, сходятся ${r.stats.ok}, эллипсов ${r.ellipses.length}, ошибок ${sev2.length} — ${good ? "верно" : "НЕВЕРНО: " + sev2.map((i) => i.title).join("; ")}`);
+    good || (falseAlarm += 100);
+  }
   // Пороги: ложных тревог не больше 4%, найдено не меньше половины ошибок (часть ошибок на синтетических
   // сценах не видна и человеку: короткие рёбра, совпадения направлений).
   process.exitCode = falseAlarm > 0.04 * nOk || missed > 0.5 * nBad ? 1 : 0;
