@@ -36,34 +36,34 @@
   "ref": "ref/a1_ref.png",
   "cubes": true,
   "bad": null,
-  "note": "куб по 3D-референсу; оценки автора пока нет"
+  "note": "автор: это одна коробка — должна распознаваться"
  },
  {
   "file": "ref/a2_drw.png",
   "ref": "ref/a2_ref.png",
   "cubes": true,
   "bad": null,
-  "note": "куб по 3D-референсу; оценки автора пока нет"
+  "note": "автор: это одна коробка — должна распознаваться"
  },
  {
   "file": "ref/a3_drw.png",
   "ref": "ref/a3_ref.png",
   "cubes": true,
-  "bad": null,
-  "note": "куб по 3D-референсу; оценки автора пока нет"
+  "bad": false,
+  "note": "куб; автор не возразил"
  },
  {
   "file": "ref/a4_drw.png",
   "ref": "ref/a4_ref.png",
   "cubes": true,
-  "bad": null,
-  "note": "куб по 3D-референсу; оценки автора пока нет"
+  "bad": true,
+  "note": "автор: не куб"
  },
  {
   "file": "ref/a5_drw.png",
   "ref": "ref/a5_ref.png",
   "cubes": true,
-  "bad": null,
-  "note": "куб по 3D-референсу; оценки автора пока нет"
+  "bad": true,
+  "note": "автор: не куб"
  }
 ]
