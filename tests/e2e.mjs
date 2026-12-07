@@ -346,6 +346,12 @@ try {
   await waitAnalysis(page);
   ok(/пересчитано с нуля/.test(await status(page)), "«Пересчитать с нуля» разбирает заново: " + (await status(page)));
   ok((await page.evaluate(() => window.perspectiveChecker.state.result.boxes[0].diag.score.total)) === sc0, "у правильного куба оценка после пересчёта та же");
+  // невидимые рёбра от заднего угла нарисованы наполовину и не там — ошибка, а не «лишние линии» с баллом 100
+  await page.evaluate((st) => { const M = window.perspectiveChecker.state; M.strokes = st; M.target = "cube"; }, makeCase("bad_hidden_half", 6).strokes);
+  await page.click("#recalc");
+  await waitAnalysis(page);
+  const hid = await page.evaluate(() => { const d = window.perspectiveChecker.state.result.boxes[0].diag; return { score: d.score.total, mis: d.issues.some((i) => i.kind === "misplaced" && i.sev === 2) }; });
+  ok(hid.mis && hid.score < 70, `невидимый угол не на месте: ошибка «нарисованы не там», балл ${hid.score}`);
   ok(errors.length === 0, "ошибок в консоли нет" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 
@@ -666,6 +672,7 @@ try {
   await page.waitForFunction(() => window.perspectiveWhole.result && window.perspectiveWhole.result !== window.__prevWhole && !window.perspectiveWhole.pending, null, { timeout: 60000 });
   const box1 = await page.evaluate(() => { const r = window.perspectiveWhole.result, b = r.boxFits.find((x) => x.ratio); return { pressed: document.getElementById("whCubes").getAttribute("aria-pressed"), max: b ? Math.max(...b.ratio) : 0, cube: r.issues.some((i) => i.kind === "cube" && i.sev === 2) }; });
   ok(box1.pressed === "true" && box1.cube && box1.max > 1.35, `кнопка «Кубы»: вытянутый куб — ошибка «не куб» (рёбра до ${box1.max.toFixed(1)} раза)`);
+  ok(await page.evaluate(() => (window.perspectiveWhole.result.boxFits || []).some((b) => b.fix && b.fix.P.length === 8)), "«не куб»: есть зелёный пунктир — куб с равными рёбрами");
   if (shots) await page.screenshot({ path: path.join(shots, "16-whole-cube.png") });
   await page.click("#whCubes");
   // пример по кнопке (она — в подсказке пустого листа)

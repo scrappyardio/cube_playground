@@ -396,6 +396,9 @@
         const on = !sel || sel.box === i,
           c = b.score >= 85 ? col.answer : b.score >= 65 ? col.horizon : col.bad;
         for (const [p, q] of b.segs) seg(p, q, c, 4, null, on ? 0.35 : 0.08);
+        // как надо: подогнанная правильная коробка — у выбранной коробки (или у всех, если ни одна не выбрана)
+        if (S.show.fix && b.fixP && b.score < 85 && (sel ? sel.box === i : !0))
+          for (let m = 0; m < 8; m++) for (const f of [1, 2, 4]) m & f || seg(b.fixP[m], b.fixP[m | f], col.answer, 2, [7, 5], on ? 0.95 : 0.3);
         const x = Math.min(...b.segs.flatMap((s) => [s[0][0], s[1][0]])),
           y = Math.min(...b.segs.flatMap((s) => [s[0][1], s[1][1]]));
         (ctx.globalAlpha = on ? 1 : 0.3), (ctx.fillStyle = c), (ctx.font = `700 ${px(13)}px ui-monospace, monospace`);
@@ -410,6 +413,8 @@
         m = px(8);
       (ctx.globalAlpha = on ? 0.9 : 0.25), (ctx.strokeStyle = c), (ctx.lineWidth = px(1.4)), ctx.setLineDash([6, 4].map(px));
       ctx.strokeRect(lo[0] - m, lo[1] - m, hi[0] - lo[0] + 2 * m, hi[1] - lo[1] + 2 * m), ctx.setLineDash([]);
+      // как надо: куб с равными рёбрами при той же камере
+      if (S.show.fix && b.fix && b.state !== "ok" && on) for (const [m, n] of b.fix.E) seg(b.fix.P[m], b.fix.P[n], col.answer, 2, [7, 5], 0.95);
       const t = b.ratio ? b.ratio.slice().sort((x, y) => x - y).map((x) => x.toFixed(1).replace(".", ",")).join(" : ") : "камеры нет";
       (ctx.fillStyle = c), (ctx.font = `700 ${px(12)}px system-ui, sans-serif`), ctx.fillText(t, lo[0] - m, lo[1] - m - px(5)), (ctx.globalAlpha = 1);
     });

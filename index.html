@@ -2305,6 +2305,17 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
               ? "Проверка неполная: эти линии в оценке не участвуют, поэтому балл может быть завышен. "
               : "") + "\u0421\u0435\u0440\u044B\u0435 \u043B\u0438\u043D\u0438\u0438 \u043D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u0438\u0432\u044F\u0437\u0430\u0442\u044C \u043A \u0443\u0433\u043B\u0430\u043C \u043A\u043E\u0440\u043E\u0431\u043A\u0438. \u041E\u0431\u044B\u0447\u043D\u043E \u044D\u0442\u043E \u0440\u0435\u0431\u0440\u043E, \u043A\u043E\u0442\u043E\u0440\u043E\u0435 \u043D\u0435 \u0434\u043E\u0445\u043E\u0434\u0438\u0442 \u0434\u043E \u0443\u0433\u043B\u0430, \u0438\u043B\u0438 \u043E\u0434\u043D\u0430 \u043B\u0438\u043D\u0438\u044F, \u043F\u0440\u043E\u0432\u0435\u0434\u0451\u043D\u043D\u0430\u044F \u0447\u0435\u0440\u0435\u0437 \u0434\u0432\u0430 \u0440\u0435\u0431\u0440\u0430 \u0431\u0435\u0437 \u0438\u0437\u043B\u043E\u043C\u0430.",
         }),
+      (i.misplaced = n.misplaced || []),
+      i.misplaced.length &&
+        k.push({
+          sev: 2,
+          kind: "misplaced",
+          lines: i.misplaced.map((x) => x.line),
+          off: misOff(i.misplaced),
+          title: i.misplaced.some((x) => x.hidden) ? "Невидимые рёбра нарисованы не там" : "Рёбра нарисованы не там",
+          text: `${i.misplaced.length === 1 ? "Эта линия идёт" : "Эти линии идут"} вдоль рёбер ${m === "cube" ? "куба" : "коробки"}, но в стороне от них${i.misplaced.some((x) => x.corner) ? ": задний угол нарисован в " + Math.round(misOff(i.misplaced)) + " пикс. от своего места" : " — до " + Math.round(misOff(i.misplaced)) + " пикс"}. ${i.misplaced.some((x) => x.hidden) ? "Задний (невидимый) угол должен быть там, где сходятся рёбра из соседних углов в свои точки схода. " : ""}Зелёный пунктир «${m === "cube" ? "Правильный куб" : "Правильная коробка"}» показывает, где ${i.misplaced.length === 1 ? "она должна" : "они должны"} идти.`,
+          fix: i.misplaced.map((x) => ({ line: x.line, p: x.pa, q: x.pb })),
+        }),
       k.sort((c, f) => f.sev - c.sev),
       $.forEach((c) => {
         c.status === "ok" &&
@@ -2426,6 +2437,8 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
         ? (o = Math.min(o, 45))
         : t.families.some((h) => h.status === "diverge") && (o = Math.min(o, 68)),
       t.camera && t.camera.impossible && (o = Math.min(o, 55));
+    // рёбра, нарисованные в стороне от своих мест (обычно невидимый угол), — ошибка построения
+    t.misplaced && t.misplaced.length && (o = Math.min(o, 62 - Math.min(20, (misOff(t.misplaced) / Math.max(1, t.misplaced[0].off / t.misplaced[0].relOff)) * 100)));
     let partial = (t.looseFrac || 0) > 0.08;
     partial && (o = Math.min(o, 70));
     let m = t.cone;
@@ -2620,6 +2633,105 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
     return (v.ms = zt() - n), v;
   }
   // Насколько плохо даже лучшая настоящая коробка повторяет рисунок (среднее по коробкам).
+  // насколько ребро не на месте: сдвиг нарисованного заднего угла, если он найден, иначе отступ линии от ребра
+  const misOff = (ms) => (ms.some((x) => x.corner) ? Math.max(...ms.filter((x) => x.corner).map((x) => x.off)) : Math.max(...ms.map((x) => x.off)));
+  function matchLoose(bx, L, loose, target) {
+    let F = (target === "cube" ? bx.fits.cube : bx.fits.box) || bx.fits.free,
+      out = { partial: [], misplaced: [] };
+    if (!F || !F.P || !loose.length) return out;
+    let P = F.P,
+      size = bx.size || N(P).diag,
+      tol = Math.max(6, 0.035 * size),
+      E = [];
+    for (let I = 0; I < 8; I++) for (let c = 0; c < 3; c++) I & lt[c] || E.push([I, I | lt[c], c]);
+    // невидимые рёбра: оба конца не на видимых гранях (у подгонки — видимость граней vis)
+    let visV = new Set(((bx.obs && bx.obs.vis) || []).flatMap((f) => (K[f] ? K[f].v : []))),
+      hull = convexHull(P),
+      inside = (q) => pointInPoly(q, hull),
+      cand = [];
+    for (let i of loose) {
+      let l = L[i];
+      if (l.len < 0.08 * size) continue;
+      let d = bt([l.b[0] - l.a[0], l.b[1] - l.a[1]]),
+        best = null;
+      for (let [I, J, c] of E) {
+        let pa = P[I],
+          pb = P[J],
+          e = [pb[0] - pa[0], pb[1] - pa[1]],
+          Le = Math.hypot(e[0], e[1]) || 1,
+          u = [e[0] / Le, e[1] / Le],
+          ang = (Math.acos(Math.min(1, Math.abs(d[0] * u[0] + d[1] * u[1]))) * 180) / Math.PI;
+        if (ang > 12) continue;
+        let n = [-u[1], u[0]],
+          pr = (q) => [((q[0] - pa[0]) * u[0] + (q[1] - pa[1]) * u[1]) / Le, Math.abs((q[0] - pa[0]) * n[0] + (q[1] - pa[1]) * n[1])],
+          [tA, oA] = pr(l.a),
+          [tB, oB] = pr(l.b);
+        if (Math.min(tA, tB) < -0.25 || Math.max(tA, tB) > 1.25) continue;
+        let off = Math.max(oA, oB);
+        (!best || off < best.off) && (best = { line: i, edge: [I, J], c, off, relOff: off / size, pa, pb, hidden: visV.size ? !visV.has(I) || !visV.has(J) : !1 });
+      }
+      if (!best) continue;
+      best.off <= tol ? out.partial.push(best) : inside([(l.a[0] + l.b[0]) / 2, (l.a[1] + l.b[1]) / 2]) && cand.push(best);
+    }
+    // ребро не на месте — только угол: две и больше таких линии разных направлений сходятся концами
+    // (одиночная линия вдоль ребра внутри коробки бывает вспомогательной: середина грани, деление)
+    let near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= 2.5 * tol;
+    out.misplaced = cand.filter((x) =>
+      cand.some((y) => y !== x && y.c !== x.c && [L[x.line].a, L[x.line].b].some((p) => [L[y.line].a, L[y.line].b].some((q) => near(p, q)))),
+    );
+    // нарисованный невидимый угол: «лишние» линии внутри коробки сходятся концами в одну точку;
+    // сравниваем её с невидимым углом подогнанной коробки (рёбра от сдвинутого угла идут и под другим углом)
+    let hid = [...Array(8).keys()].filter((I) => visV.size && !visV.has(I));
+    if (hid.length === 1) {
+      let H = P[hid[0]],
+        done = new Set([...out.partial, ...out.misplaced].map((x) => x.line)),
+        rest = loose.filter((i) => !done.has(i) && L[i].len >= 0.08 * size && inside([(L[i].a[0] + L[i].b[0]) / 2, (L[i].a[1] + L[i].b[1]) / 2]));
+      for (let x of rest)
+        for (let y of rest) {
+          if (y <= x) continue;
+          let pr = null;
+          for (let p of [L[x].a, L[x].b]) for (let q of [L[y].a, L[y].b]) near(p, q) && (!pr || Math.hypot(p[0] - q[0], p[1] - q[1]) < pr.d) && (pr = { d: Math.hypot(p[0] - q[0], p[1] - q[1]), Q: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2] });
+          if (!pr) continue;
+          let dx = L[x].b[0] - L[x].a[0],
+            dy = L[x].b[1] - L[x].a[1],
+            ex = L[y].b[0] - L[y].a[0],
+            ey = L[y].b[1] - L[y].a[1],
+            ang = (Math.acos(Math.min(1, Math.abs(dx * ex + dy * ey) / (Math.hypot(dx, dy) * Math.hypot(ex, ey)))) * 180) / Math.PI;
+          // угол, а не продолжение одной линии
+          if (ang < 25) continue;
+          let off = Math.hypot(pr.Q[0] - H[0], pr.Q[1] - H[1]);
+          if (off <= 1.5 * tol) continue;
+          for (let i of [x, y])
+            out.misplaced.some((m) => m.line === i) ||
+              out.misplaced.push({ line: i, corner: pr.Q, should: H, off, relOff: off / size, hidden: !0, pa: H, pb: pr.Q });
+        }
+    }
+    return out;
+  }
+  function convexHull(P) {
+    let pts = P.map((p) => p.slice()).sort((a, b) => a[0] - b[0] || a[1] - b[1]),
+      cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]),
+      lo = [],
+      up = [];
+    for (let p of pts) {
+      for (; lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0; ) lo.pop();
+      lo.push(p);
+    }
+    for (let p of pts.slice().reverse()) {
+      for (; up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0; ) up.pop();
+      up.push(p);
+    }
+    return lo.slice(0, -1).concat(up.slice(0, -1));
+  }
+  function pointInPoly(q, poly) {
+    let inn = !1;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      let [xi, yi] = poly[i],
+        [xj, yj] = poly[j];
+      yi > q[1] != yj > q[1] && q[0] < ((xj - xi) * (q[1] - yi)) / (yj - yi) + xi && (inn = !inn);
+    }
+    return inn;
+  }
   function fitBadness(v) {
     let r = v.boxes.map((x) => (x.diag && x.diag.implied ? x.diag.implied.rel : 0.2));
     return r.length ? r.reduce((g, s) => g + s, 0) / r.length : 0.2;
@@ -2866,15 +2978,29 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
         s = { ...u, size: S, fits: { free: l, cube: M, box: g } };
       v.boxes.push(s);
     }
+    v.loose = h.map((i, u) => u).filter((i) => !d.has(i));
+    // «лишние» линии против рёбер подогнанной коробки: недорисованное ребро — часть коробки,
+    // ребро того же направления в стороне (обычно невидимый угол не там) — ошибка
+    // список v.loose не меняется: по нему решается, нужен ли повторный разбор
+    let gone = new Set();
+    if (v.boxes[0]) {
+      let mt = matchLoose(v.boxes[0], h, v.loose, r);
+      gone = new Set([...mt.partial, ...mt.misplaced].map((x) => x.line));
+      v.boxes[0].partialEdges = mt.partial;
+      v.boxes[0].misplaced = mt.misplaced;
+    }
+    let looseLeft = v.loose.filter((i) => !gone.has(i)),
+      tot = h.reduce((g, s) => g + s.len, 0) + (v.dropped || 0) || 1,
+      goneLen = [...gone].reduce((g, i) => g + h[i].len, 0);
     return (
-      (v.loose = h.map((i, u) => u).filter((i) => !d.has(i))),
       v.boxes.forEach((i, u) => {
         i.diag = Kt(i, h, {
           target: r,
           c0: o,
           page: a,
-          looseCount: u === 0 ? v.loose.length : 0,
-          looseFrac: u === 0 ? unexplainedFrac(v) : 0,
+          looseCount: u === 0 ? looseLeft.length : 0,
+          looseFrac: u === 0 ? Math.max(0, unexplainedFrac(v) - goneLen / tot) : 0,
+          misplaced: u === 0 ? i.misplaced : [],
         });
       }),
       v.boxes.length || ((v.error = "no-box"), (v.fallback = ye(h, o))),
@@ -4297,7 +4423,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
     if (nRaw > (opt.maxBoxLines || 70)) return (res.boxSkipped = !0), res;
     try {
       let page = { w: opt.w || 1600, h: opt.h || 1e3 },
-        v = te(strokes, { target: "box", page, center: res.center, maxRetries: 2 });
+        v = te(strokes, { target: opt.cubes ? "cube" : "box", page, center: res.center, maxRetries: 2 });
       res.boxes = (v.boxes || [])
         .filter((b) => b.lineIds && b.lineIds.length >= 7)
         .map((b) => ({
@@ -4306,6 +4432,8 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
           issues: (b.diag ? b.diag.issues : []).filter((i) => i.kind !== "loose").slice(0, 4).map((i) => ({ sev: i.sev, title: i.title })),
           segs: b.lineIds.map((i) => [v.lines[i].a, v.lines[i].b]),
           P: b.fits && b.fits.box ? b.fits.box.P : null,
+          // как надо: правильная коробка (в режиме кубов — куб), подогнанная к рисунку
+          fixP: b.fits ? ((opt.cubes ? b.fits.cube : b.fits.box) || b.fits.free || {}).P || null : null,
         }));
       let cx = (b) => b.segs.reduce((g, q) => g + q[0][0] + q[1][0], 0) / (2 * b.segs.length);
       res.boxes.sort((a, b) => cx(a) - cx(b));
@@ -4394,7 +4522,8 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       d = [(vh[0] - K.p[0] * vh[2]) / K.f, (vh[1] - K.p[1] * vh[2]) / K.f, vh[2]],
       n = Math.hypot(...d);
     d = d.map((x) => x / n);
-    return [K.f * d[0] + K.p[0] * d[2], K.f * d[1] + K.p[1] * d[2], d[2]];
+    let w = [K.f * d[0] + K.p[0] * d[2], K.f * d[1] + K.p[1] * d[2], d[2]];
+    return (w.d = d), w;
   }
   function boxEdgeLengths(Ls, groups, V, K, size, ctr) {
     let W = V.map((v) => boxW(v, K, ctr)),
@@ -4436,6 +4565,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       root = [...deg.keys()].reduce((r, c) => (deg.get(c).size > deg.get(r).size || (deg.get(c).size === deg.get(r).size && cnt(c) > cnt(r)) ? c : r)),
       depth = new Map([[root, 1]]),
       out = [[], [], []],
+      sgn = [0, 0, 0],
       queue = [root],
       seen = new Set();
     while (queue.length) {
@@ -4449,11 +4579,12 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
           ci = C[o],
           q = [w[0] - ci[0] * w[2], w[1] - ci[1] * w[2]],
           t = v2.dot(v2.mul(v2.sub(ci, C[c0]), z0), q) / v2.dot(q, q);
+        c0 === root && sgn[f] === 0 && (sgn[f] = Math.sign(t) || 1);
         out[f].push(Math.abs(t));
         depth.has(o) || (depth.set(o, z0 + t * w[2]), queue.push(o));
       });
     }
-    return { len: out, corners: C.filter((_, k) => corner[k]) };
+    return { len: out, corners: C.filter((_, k) => corner[k]), root: C[root], sgn, W };
   }
   // ровно три точки схода на предмет: кучки по направлению → уточнение точек и переразбивка линий
   function eig3min(M) {
@@ -4685,9 +4816,20 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       spread = multi.length ? Math.max(...multi.map((x) => (Math.min(...x) > 0 ? Math.max(...x) / Math.min(...x) : 9))) : 1,
       txt = fmtRatio(ratio);
     Object.assign(box, { ratio, spread, corners: el.corners, state: "ok" });
+    // как надо: куб с равными рёбрами (средняя из трёх длин) при той же камере, от того же ближнего угла
+    if (cubes && el.sgn.every((x) => x)) {
+      let Lc = med.slice().sort((a, b) => a - b)[1],
+        X0 = [(el.root[0] - K.p[0]) / K.f, (el.root[1] - K.p[1]) / K.f, 1],
+        Pc = [...Array(8).keys()].map((m) => {
+          let X = X0.slice();
+          for (let f = 0; f < 3; f++) if (m & (1 << f)) for (let k = 0; k < 3; k++) X[k] += el.sgn[f] * Lc * el.W[f].d[k];
+          return X[2] > 1e-6 ? [(K.f * X[0]) / X[2] + K.p[0], (K.f * X[1]) / X[2] + K.p[1]] : null;
+        });
+      Pc.every(Boolean) && (box.fix = { P: Pc, E: [...Array(8).keys()].flatMap((m) => [0, 1, 2].filter((f) => !(m & (1 << f))).map((f) => [m, m | (1 << f)])) });
+    }
     if (cubes && full && Math.max(...ratio) > BOX_CUBE) {
       box.state = "err";
-      issues.push({ sev: 2, kind: "cube", title: `Не куб: рёбра ${txt}`, text: `Если восстановить камеру по точкам схода и перевести рёбра в пространство, их длины относятся как ${txt}. У куба все рёбра равны — какое-то направление вытянуто или сжато.` });
+      issues.push({ sev: 2, kind: "cube", title: `Не куб: рёбра ${txt}`, text: `Если восстановить камеру по точкам схода и перевести рёбра в пространство, их длины относятся как ${txt}. У куба все рёбра равны — какое-то направление вытянуто или сжато.${box.fix ? " Зелёный пунктир — куб с равными рёбрами при той же камере, от того же ближнего угла." : ""}` });
     } else if (cubes && Math.max(...ratio) > BOX_CUBE) {
       box.state = "warn";
       issues.push({ sev: 1, kind: "cube", title: `Похоже, не куб: рёбра ${txt}`, text: "Нашлись не все рёбра, поэтому мерка неточна." });
@@ -11174,6 +11316,9 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
         const on = !sel || sel.box === i,
           c = b.score >= 85 ? col.answer : b.score >= 65 ? col.horizon : col.bad;
         for (const [p, q] of b.segs) seg(p, q, c, 4, null, on ? 0.35 : 0.08);
+        // как надо: подогнанная правильная коробка — у выбранной коробки (или у всех, если ни одна не выбрана)
+        if (S.show.fix && b.fixP && b.score < 85 && (sel ? sel.box === i : !0))
+          for (let m = 0; m < 8; m++) for (const f of [1, 2, 4]) m & f || seg(b.fixP[m], b.fixP[m | f], col.answer, 2, [7, 5], on ? 0.95 : 0.3);
         const x = Math.min(...b.segs.flatMap((s) => [s[0][0], s[1][0]])),
           y = Math.min(...b.segs.flatMap((s) => [s[0][1], s[1][1]]));
         (ctx.globalAlpha = on ? 1 : 0.3), (ctx.fillStyle = c), (ctx.font = `700 ${px(13)}px ui-monospace, monospace`);
@@ -11188,6 +11333,8 @@ if (typeof self !== "undefined") self.Vectorize = Vectorize;
         m = px(8);
       (ctx.globalAlpha = on ? 0.9 : 0.25), (ctx.strokeStyle = c), (ctx.lineWidth = px(1.4)), ctx.setLineDash([6, 4].map(px));
       ctx.strokeRect(lo[0] - m, lo[1] - m, hi[0] - lo[0] + 2 * m, hi[1] - lo[1] + 2 * m), ctx.setLineDash([]);
+      // как надо: куб с равными рёбрами при той же камере
+      if (S.show.fix && b.fix && b.state !== "ok" && on) for (const [m, n] of b.fix.E) seg(b.fix.P[m], b.fix.P[n], col.answer, 2, [7, 5], 0.95);
       const t = b.ratio ? b.ratio.slice().sort((x, y) => x - y).map((x) => x.toFixed(1).replace(".", ",")).join(" : ") : "камеры нет";
       (ctx.fillStyle = c), (ctx.font = `700 ${px(12)}px system-ui, sans-serif`), ctx.fillText(t, lo[0] - m, lo[1] - m - px(5)), (ctx.globalAlpha = 1);
     });
