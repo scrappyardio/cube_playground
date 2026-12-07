@@ -122,11 +122,23 @@ def merge_segments(seg: np.ndarray, width: float, ang_tol: float = 3.0, gap: flo
     return out
 
 
-def detect_lines(path: str) -> dict:
+def detect_lines(path: str, detector: str = "lsd") -> dict:
+    """detector: "lsd" (OpenCV) или "deeplsd[:веса[:флаги…]]", например "deeplsd:md:nofilt:x0.5".
+
+    Флаги DeepLSD: nfa — строгий отбор по градиенту, nofilt — без отбора по полям, xS — масштаб перед сетью.
+    """
     img = load_gray(path)
     norm = normalize(img)
     mask = ink_mask(norm)
     width = stroke_width(mask)
-    seg = lsd_segments(norm)
+    if detector.startswith("deeplsd"):
+        from .deeplsd import deeplsd_segments
+
+        parts = detector.split(":")
+        flags = parts[2:]
+        scale = next((float(f[1:]) for f in flags if f.startswith("x")), 1.0)
+        seg = deeplsd_segments(norm, parts[1] if len(parts) > 1 else "md", "nfa" in flags, "nofilt" not in flags, scale)
+    else:
+        seg = lsd_segments(norm)
     lines = merge_segments(seg, width)
     return {"img": img, "norm": norm, "mask": mask, "width": width, "segments": seg, "lines": lines}

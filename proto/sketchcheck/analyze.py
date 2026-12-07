@@ -23,7 +23,7 @@ def _seg_dist(p, a, b):
 def analyze(path: str, opt: dict | None = None) -> dict:
     opt = opt or {}
     t0 = time.time()
-    det = detect_lines(path)
+    det = detect_lines(path, opt.get("detector", "lsd"))
     lines = [l for l in det["lines"] if l["len"] >= 6]
     res = {"lines": [], "vps": [], "issues": [], "ellipses": [], "horizon": None}
     if len(lines) < 3:

@@ -12,8 +12,8 @@ from sketchcheck.lines import load_gray  # noqa: E402
 PAL = [(214, 104, 44), (140, 58, 191), (168, 143, 14), (214, 92, 124), (18, 111, 168), (26, 127, 91), (143, 70, 217), (181, 147, 21), (43, 90, 138), (170, 102, 68)]
 
 
-def render(path, out, r=None, k=2):
-    r = r or analyze(path)
+def render(path, out, r=None, k=2, opt=None):
+    r = r or analyze(path, opt)
     img = load_gray(path)
     pad = 0
     vis = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
