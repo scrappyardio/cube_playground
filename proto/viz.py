@@ -29,6 +29,15 @@ def render(path, out, r=None, k=2, opt=None):
         if V["pt"] and -200 < V["pt"][0] * k < vis.shape[1] + 200 and -200 < V["pt"][1] * k < vis.shape[0] + 200:
             cv2.circle(vis, P(V["pt"]), 6, PAL[V["k"] % len(PAL)], 2)
             cv2.putText(vis, f"{V['k'] + 1} {V['kind']}", (P(V["pt"])[0] + 8, P(V["pt"])[1] - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.5, PAL[V["k"] % len(PAL)], 1)
+    for bx in r.get("boxes", []):
+        if bx.get("state") not in ("ok", "err", "warn"):
+            continue
+        col = {"err": (40, 40, 220), "warn": (30, 140, 240), "ok": (60, 150, 60)}[bx["state"]]
+        p0, p1 = P(np.array(bx["bbox"][0]) - 6), P(np.array(bx["bbox"][1]) + 6)
+        cv2.rectangle(vis, p0, p1, col, 1, cv2.LINE_AA)
+        if bx.get("ratio"):
+            txt = ":".join(f"{x:.1f}" for x in sorted(bx["ratio"]))
+            cv2.putText(vis, txt, (p0[0], p0[1] - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 1, cv2.LINE_AA)
     y = 20
     for V in r["vps"]:
         txt = f"TS{V['k'] + 1} {V['kind']} n{V['n']} " + (f"({V['pt'][0]:.0f},{V['pt'][1]:.0f})" if V["pt"] else "inf")

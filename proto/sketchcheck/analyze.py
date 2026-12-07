@@ -9,6 +9,7 @@ import time
 
 import numpy as np
 
+from .boxes import check_boxes
 from .ellipses import ell_dist, find_ellipses
 from .lines import detect_lines
 from .vps import LineSet, distinct, jlinkage
@@ -161,10 +162,10 @@ def analyze(path: str, opt: dict | None = None) -> dict:
     for i in range(n):
         if not use[i]:
             k, r, s = pick(i, vps) if vps else (-1, np.inf, 1.0)
-            line_out.append({"a": lines[i]["a"].tolist(), "b": lines[i]["b"].tolist(), "len": lines[i]["len"], "state": "short", "vp": k if r <= 1 else -1, "ang": float(np.degrees(np.arcsin(s))), "r": float(r)})
+            line_out.append({"a": lines[i]["a"].tolist(), "b": lines[i]["b"].tolist(), "len": lines[i]["len"], "state": "short", "comp": int(comp[i]), "vp": k if r <= 1 else -1, "ang": float(np.degrees(np.arcsin(s))), "r": float(r)})
             continue
         k, r, s = pick(i, vps) if vps else (-1, np.inf, 1.0)
-        line_out.append({"a": lines[i]["a"].tolist(), "b": lines[i]["b"].tolist(), "len": lines[i]["len"], "state": "ok" if k >= 0 and r <= 1 else "free", "vp": k, "ang": float(np.degrees(np.arcsin(s))), "r": float(r)})
+        line_out.append({"a": lines[i]["a"].tolist(), "b": lines[i]["b"].tolist(), "len": lines[i]["len"], "state": "ok" if k >= 0 and r <= 1 else "free", "comp": int(comp[i]), "vp": k, "ang": float(np.degrees(np.arcsin(s))), "r": float(r)})
 
     # вертикали: группа, чьи линии почти вертикальны
     vert = None
@@ -289,5 +290,6 @@ def analyze(path: str, opt: dict | None = None) -> dict:
         res["issues"].insert(0, {"sev": 2, "kind": "miss", "title": f"Линий мимо точки схода: {len(errs)}", "lines": errs})
     res["lines"] = line_out
     res["vps"] = out_vps
+    res["boxes"] = check_boxes(res, opt)
     res["ms"] = (time.time() - t0) * 1000
     return res
