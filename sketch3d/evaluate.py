@@ -58,7 +58,8 @@ def one(args):
     tr = json.load(open(os.path.join(d, t["truth"])))
     t0 = time.time()
     try:
-        r = analyze(os.path.join(d, t["file"]), cuts=os.environ.get("SK_CUTS", "1") == "1")
+        # режим «Кубы» — у задуманных кубов (как сделал бы пользователь), остальные — свободно
+        r = analyze(os.path.join(d, t["file"]), cuts=os.environ.get("SK_CUTS", "1") == "1", cube_intent=tr["kind"] == "cube")
     except Exception as e:  # noqa: BLE001
         r = {"error": str(e)}
     o = judge(t, tr, r)

@@ -96,6 +96,21 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
                 "marks": {"fix": [_seg(m["a"], m["b"]) for m in miss]},
             }
         )
+    # двусмысленность: срез — или неверно нарисованный угол коробки
+    alt = r.get("alt")
+    if alt:
+        Aa, Ba = np.array(alt["A"]), np.array(alt["B"])
+        out.append(
+            {
+                "sev": 1,
+                "kind": "ambiguous",
+                "title": f"{KIND_RU.get(kind, kind).capitalize()} — или неверно нарисованный угол?",
+                "text": "Рисунок объясняется и срезом, и обычной коробкой, у которой неточно нарисованы "
+                f"{len(alt['bad'])} линии. Если срез не задуман — красным отмечены линии, пунктир показывает коробку, как надо. "
+                "Если задуман куб — включи «Кубы»: тогда срезы не рассматриваются.",
+                "marks": {"draw": [b["line"] for b in alt["bad"]], "fix": [_seg(Aa[b["edge"]], Ba[b["edge"]]) for b in alt["bad"]]},
+            }
+        )
     # пропорции
     d = np.array(r["dims"])
     ratio = float(d.max() / d.min())
