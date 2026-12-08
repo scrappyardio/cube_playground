@@ -1,0 +1,135 @@
+"""Объяснения: результат ядра → замечания на русском, каждое с местом на рисунке и тем, как исправить.
+
+Замечание: {sev, kind, title, text, marks}. sev: 2 — ошибка, 1 — заметка, 0 — сведения. marks — что
+показать на рисунке: линии рисунка (draw), как надо (fix: отрезки модели), стрелки (arrow: откуда → куда).
+
+Пропорции (если задуман куб): рёбра одного направления длиннее на 15% и больше, и модель «куб» объясняет
+рисунок заметно хуже — заметка «немного вытянут»; модель «куб» намного хуже — ошибка «не куб».
+"""
+from __future__ import annotations
+
+import numpy as np
+
+KIND_RU = {
+    "cube": "куб",
+    "box": "коробка",
+    "cut_corner": "коробка со срезанным углом",
+    "cut_edge": "коробка со срезанным ребром",
+    "wedge": "клин (трёхгранная призма)",
+    "cut_two": "коробка с двумя срезами",
+}
+SLIGHT = 1.15  # рёбра длиннее на столько и больше — «немного вытянут» (если модель «куб» хуже хотя бы в 2 раза)
+
+
+def _seg(p, q):
+    return [list(map(float, p)), list(map(float, q))]
+
+
+def explain(r: dict, cube_intent: bool = False) -> list[dict]:
+    if "A" not in r:
+        return [{"sev": 1, "kind": "nofit", "title": "Предмет не распознан", "text": "Не удалось подогнать к рисунку коробку или её срезанный вариант. Нужно хотя бы по два-три ребра каждого направления.", "marks": {}}]
+    A, B = np.array(r["A"]), np.array(r["B"])
+    P = np.array(r["P"])
+    size = r["size"]
+    out = []
+    kind = r.get("kind", "box")
+    shape = "куб" if kind == "box" and (cube_intent or r["ratio"] < SLIGHT) else KIND_RU.get(kind, kind)
+    out.append({"sev": 0, "kind": "shape", "title": f"Форма: {shape}", "text": "Так рисунок понят: зелёный пунктир — восстановленный предмет при одной камере, по нему проверяются все линии.", "marks": {}})
+
+    # углы не на месте: неверные линии, чей «плохой» конец (дальше от своего ребра модели) у одного угла модели
+    bad = r.get("bad", [])
+    used = set()
+    near_tol = 0.08 * size
+    bad_end = []
+    for b in bad:
+        e = np.array(b["a"] if b.get("off_a", 0) >= b.get("off_b", 0) else b["b"])
+        vi = int(np.argmin(np.linalg.norm(P - e, axis=1)))
+        bad_end.append((vi, e))
+    for vi, v in enumerate(P):
+        group = [b for b, (vj, e) in zip(bad, bad_end) if vj == vi and np.linalg.norm(e - v) < 2.5 * near_tol]
+        ends = [e for b, (vj, e) in zip(bad, bad_end) if vj == vi and np.linalg.norm(e - v) < 2.5 * near_tol]
+        if len(group) >= 2:
+            src = np.mean(ends, axis=0)
+            shift = float(np.linalg.norm(src - v))
+            if shift < 0.02 * size:
+                continue
+            for b in group:
+                used.add(b["line"])
+            out.append(
+                {
+                    "sev": 2,
+                    "kind": "corner",
+                    "title": f"Угол не на месте — на {round(100 * shift / size)}% размера",
+                    "text": f"{len(group)} {'ребра сходятся' if len(group) < 5 else 'рёбер сходятся'} в угол не там, где его требуют остальные рёбра и перспектива. Стрелка показывает, куда сдвинуть угол; пунктир — как пойдут его рёбра.",
+                    "marks": {
+                        "draw": [b["line"] for b in group],
+                        "arrow": [_seg(src, v)],
+                        "fix": [_seg(A[b["edge"]], B[b["edge"]]) for b in group],
+                    },
+                }
+            )
+    # отдельные линии мимо своего ребра
+    for b in bad:
+        if b["line"] in used:
+            continue
+        rotated = b.get("angle", 0) > 3.2
+        # градация: чуть повёрнута (до 5°) или чуть в стороне (до 2 допусков) — заметка, сильнее — ошибка
+        strong = (b.get("angle", 0) >= 5.0) or (b["off"] > 2 * r.get("tol", 0.025 * size))
+        out.append(
+            {
+                "sev": 2 if strong else 1,
+                "kind": "line",
+                "title": f"Линия повёрнута на {b['angle']:.0f}°" if rotated else f"Линия в стороне от ребра — на {round(100 * b['off'] / size)}% размера",
+                "text": ("Ребро не идёт в свою точку схода: " if rotated else "Линия не ложится на ребро предмета: ") + "пунктир показывает, где оно должно быть при той же перспективе.",
+                "marks": {"draw": [b["line"]], "fix": [_seg(A[b["edge"]], B[b["edge"]])]},
+            }
+        )
+    # видимые рёбра без туши
+    miss = r.get("missing", [])
+    if miss:
+        out.append(
+            {
+                "sev": 1,
+                "kind": "missing",
+                "title": "Ребро не нарисовано" if len(miss) == 1 else f"Не нарисовано рёбер: {len(miss)}",
+                "text": "Эти рёбра видны, но на рисунке их нет (или они нарисованы не там). Пунктир — где они должны быть.",
+                "marks": {"fix": [_seg(m["a"], m["b"]) for m in miss]},
+            }
+        )
+    # пропорции
+    d = np.array(r["dims"])
+    ratio = float(d.max() / d.min())
+    order = np.argsort(d)
+    if cube_intent:
+        long_ax = int(order[-1])
+        pct = round(100 * (d[long_ax] / np.median(d) - 1))
+        fam = _family_edges(r, long_ax)
+        if r.get("not_cube"):
+            out.append({"sev": 2, "kind": "cube", "title": f"Не куб: рёбра одного направления длиннее на {pct}%", "text": "Если восстановить предмет по перспективе, рёбра, отмеченные пунктиром, заметно длиннее остальных — нарисован брусок, а не куб. Укороти их.", "marks": {"fix": fam}})
+        elif ratio >= SLIGHT and r.get("cube_worse", 0) >= 2:
+            out.append({"sev": 1, "kind": "cube_slight", "title": f"Куб немного вытянут — на {pct}%", "text": "Рёбра, отмеченные пунктиром, чуть длиннее остальных. Это небольшая неточность, но её видно.", "marks": {"fix": fam}})
+    else:
+        txt = " : ".join(f"{x:.2f}".replace(".", ",") for x in sorted(d / d.min()))
+        out.append({"sev": 0, "kind": "proportions", "title": f"Пропорции {txt}", "text": "Длины рёбер предмета в пространстве (по перспективе рисунка).", "marks": {}})
+    out.sort(key=lambda i: -i["sev"])
+    return out
+
+
+def _family_edges(r: dict, axis: int) -> list:
+    """Рёбра модели вдоль оси axis предмета (по направлению в пространстве — через поворот R)."""
+    R = np.array(r["R"])
+    f, p = r["f"], np.array(r["p"])
+    ax = R[:, axis]
+    out = []
+    for a, b, v in zip(np.array(r["A"]), np.array(r["B"]), r["visible"]):
+        if not v:
+            continue
+        # точка схода оси: если ребро идёт в неё — оно этого направления
+        vp = np.r_[f * ax[:2] + p * ax[2], ax[2]]
+        m = (a + b) / 2
+        u = vp[:2] - m * vp[2]
+        dvec = (b - a) / (np.linalg.norm(b - a) or 1)
+        nu = np.linalg.norm(u)
+        if nu > 1e-9 and abs(dvec[0] * u[1] - dvec[1] * u[0]) / nu < np.sin(np.radians(1.5)):
+            out.append(_seg(a, b))
+    return out

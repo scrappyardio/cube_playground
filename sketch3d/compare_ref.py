@@ -32,16 +32,12 @@ def similarity(A, B):
     return s, R, cb - s * (R @ ca)
 
 
-def compare(drawing: str, view_path: str, out: str | None = None) -> dict:
-    r = analyze(drawing)
+def compare(drawing: str, view_path, out: str | None = None, r: dict | None = None) -> dict:
+    """view_path — путь к выгрузке или уже прочитанная выгрузка (dict); r — готовый разбор рисунка ядром."""
+    r = r or analyze(drawing)
     Pd = np.array(r["P"])
-    vis_d = np.zeros(8, bool)
-    from .core import BOX_E
-
-    for k, (i, j) in enumerate(BOX_E):
-        if r["visible"][k]:
-            vis_d[i] = vis_d[j] = True
-    view = json.load(open(view_path))
+    vis_d = np.array(r["P_visible"], bool)
+    view = view_path if isinstance(view_path, dict) else json.load(open(view_path))
     T = truth_of(view)["objects"][0]
     Pt = np.array(T["P"])
     vis_t = np.zeros(len(Pt), bool)
@@ -66,7 +62,10 @@ def compare(drawing: str, view_path: str, out: str | None = None) -> dict:
             best = (e.mean(), It[i], Id[j], s, R, t, e)
     _, it, id_, s, R, t, e = best
     size = float(np.hypot(*np.ptp(Pd[Id], 0)))
+    Qall = (s * (R @ Pt.T)).T + t
     res = {
+        "ref_edges": [[Qall[ed["i"]].tolist(), Qall[ed["j"]].tolist()] for ed in T["edges"] if ed["visible"]],
+        "arrows": [[Pd[b].tolist(), Qall[a].tolist()] for a, b in zip(it, id_)],
         "corners": [{"ref": int(a), "drawing": int(b), "px": float(x), "rel": float(x / size)} for a, b, x in zip(it, id_, e)],
         "mean_rel": float(e.mean() / size),
         "max_rel": float(e.max() / size),

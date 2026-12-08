@@ -31,7 +31,8 @@ def judge(t: dict, tr: dict, r: dict) -> dict:
     P = np.array(tr["P"])
     size = float(np.hypot(*np.ptp(P, 0)))
     flagged = bool(r.get("bad")) or (tr["cube"] and r.get("not_cube", False))
-    out = {"file": t["file"], "kind": tr["kind"], "error": err["type"], "flagged": flagged, "bad": len(r.get("bad", [])), "ratio": r.get("ratio")}
+    cat = lambda k: "box" if k in ("cube", "box") else k  # noqa: E731
+    out = {"file": t["file"], "kind": tr["kind"], "error": err["type"], "flagged": flagged, "bad": len(r.get("bad", [])), "ratio": r.get("ratio"), "kind_found": cat(r.get("kind", "?")), "kind_ok": cat(r.get("kind", "?")) == cat(tr["kind"])}
     if "P" in r and err["type"] == "none" and len(r["P"]) == len(P):
         Q = np.array(r["P"])
         C = np.linalg.norm(Q[:, None] - P[None], axis=2)
@@ -57,7 +58,7 @@ def one(args):
     tr = json.load(open(os.path.join(d, t["truth"])))
     t0 = time.time()
     try:
-        r = analyze(os.path.join(d, t["file"]))
+        r = analyze(os.path.join(d, t["file"]), cuts=os.environ.get("SK_CUTS", "1") == "1")
     except Exception as e:  # noqa: BLE001
         r = {"error": str(e)}
     o = judge(t, tr, r)
@@ -84,6 +85,14 @@ def main(argv):
     found = sum(o["ok"] for k, v in by.items() if k != "none" for o in v)
     nbad = sum(len(v) for k, v in by.items() if k != "none")
     print(f"ИТОГО: ложные тревоги {fa}/{len(none)}, найдено ошибок {found}/{nbad}; углы без ошибки — в среднем {np.mean(cp) if cp else float('nan'):.1f} px; {np.mean([o['sec'] for o in res]):.1f} с на рисунок")
+    kinds_seen = sorted({o["kind"] for o in res})
+    print("форма (верно распознана / всего):", ", ".join(f"{k} {sum(o['kind_ok'] for o in res if o['kind'] == k)}/{sum(o['kind'] == k for o in res)}" for k in kinds_seen))
+    conf = {}
+    for o in res:
+        if not o["kind_ok"]:
+            conf[(o["kind"], o["kind_found"])] = conf.get((o["kind"], o["kind_found"]), 0) + 1
+    if conf:
+        print("путаница (правда → найдено):", ", ".join(f"{a}→{b} {n}" for (a, b), n in sorted(conf.items(), key=lambda q: -q[1])))
     with open(os.path.join(d, "eval_last.json"), "w") as f:
         json.dump(res, f, ensure_ascii=False, indent=1)
 

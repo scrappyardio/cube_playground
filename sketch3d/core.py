@@ -1,15 +1,21 @@
-"""Ядро: подгонка коробки (и куба) сразу по всем линиям рисунка при одной камере; ошибки — расхождения.
+"""Ядро: подгонка многогранника (коробка, куб, срезанный угол, срезанное ребро, клин) сразу по всем линиям
+рисунка при одной камере; ошибки — расхождения с лучшей моделью.
 
-Модель: коробка с размерами d (их среднее геометрическое = 1, масштаб уходит в расстояние), поворот R и
-положение t в координатах камеры; камера — фокусное расстояние f и центр взгляда p. Проекция на картинку
-сравнивается с рисунком в обе стороны:
-- каждое видимое ребро модели должно лечь на тушь (расстояние до туши вдоль ребра);
+Модель — коробка с размерами d (среднее геометрическое = 1, масштаб уходит в расстояние), от которой
+плоскостями отсечены угол или ребро (клин — ребро, срезанное по диагонали грани). Поворот R и положение t —
+в координатах камеры; камера — фокусное расстояние f и центр взгляда p. Проекция сравнивается с рисунком
+в обе стороны:
+- видимые рёбра модели должны лечь на тушь (расстояние до туши в точках вдоль рёбер);
 - каждая нарисованная линия должна лечь на ребро модели (видимое или невидимое).
-Вклад каждой точки ограничен (soft-L1 и обрезка), поэтому одна неверная линия не тянет модель на себя.
-Начало — по трём направлениям рёбер (точки схода → камера и поворот), затем несколько начал.
+Вклад каждой точки ограничен (soft-L1 и обрезка), поэтому неверная линия не тянет модель на себя.
+
+Порядок: коробка из нескольких начал (по направлениям рёбер); если коробка объясняет рисунок не целиком,
+предлагаются срезы у тех углов и рёбер, где есть улики (необъяснённые линии, рёбра коробки без туши);
+срез принимается, только если объясняет рисунок заметно лучше. Затем сравнение «куб или брусок».
 """
 from __future__ import annotations
 
+import itertools
 import os
 import sys
 from dataclasses import dataclass
@@ -21,19 +27,20 @@ from scipy.spatial.transform import Rotation
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "proto"))
-from sketchcheck.boxes import fit_three  # noqa: E402
+from sketchcheck.boxes import _sin_to, _vp_fit  # noqa: E402
 from sketchcheck.lines import detect_lines  # noqa: E402
 
-# коробка: вершины — знаки по осям, рёбра — пары вершин, отличающихся одним знаком
-BOX_V = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)], float) / 2
-BOX_E = [(i, j) for i in range(8) for j in range(i + 1, 8) if np.sum(BOX_V[i] != BOX_V[j]) == 1]
-BOX_F = [(ax, s) for ax in range(3) for s in (-1, 1)]  # грань: ось и сторона
+ANG_BAD = 3.2  # линия повёрнута относительно ребра модели больше чем на столько — неверна (у длинных линий)
+CUBE_COST = 20.0  # во сколько раз хуже объясняет рисунок модель «куб», чем «брусок», — тогда это не куб
+CUT_GAIN = 0.7  # срез принимается, если невязка с ним не больше этой доли невязки без него
+CUT_ABS = 10.0  # и меньше хотя бы на столько (в единицах невязки): у настоящих срезов выигрыш 50–200, у неточного угла — единицы
+CUT_SUPPORT = 0.6  # и если видимые рёбра среза нарисованы хотя бы на столько (доля длины)
+N_EDGE_SAMPLES = 96  # точек вдоль видимых рёбер модели для поиска улик среза
+EDGE_T = np.linspace(0.1, 0.9, 9)  # точки на каждом видимом ребре модели (без концов: у угла тушь бывает с зазором)
+MAX_EDGES = 24  # рёбер у формы не больше (у коробки 12, у среза угла 15, у двух срезов до 21) — постоянная длина невязки
 
 
-def face_verts(ax, s):
-    return [i for i in range(8) if np.sign(BOX_V[i][ax]) == s]
-
-
+# ---------- рисунок ----------
 @dataclass
 class Drawing:
     path: str
@@ -55,41 +62,176 @@ def load(path: str) -> Drawing:
     return Drawing(path, lines, ink, dt, size, (pts.max(0) + pts.min(0)) / 2, ink.shape)
 
 
-ANG_BAD = 3.2  # линия повёрнута относительно ребра модели больше чем на столько — неверна (у длинных линий)
-CUBE_COST = 20.0  # во сколько раз хуже объясняет рисунок модель «куб», чем «брусок», — тогда это не куб
+# ---------- форма ----------
+@dataclass
+class Spec:
+    """Форма: куб или нет и список срезов: ("corner", знаки×3) или ("edge", ось, знаки×2)."""
 
-# ---------- модель ----------
-NP = 12  # параметры: log d (2), поворот (3), t (3), log f (1), p (2), (резерв 1 — не используется)
+    cube: bool
+    cuts: tuple = ()
+
+    @property
+    def n(self):
+        return 11 + sum(3 if c[0] == "corner" else 2 for c in self.cuts)
+
+    def kind(self, x) -> str:
+        """Название формы — по её строению, а не по описанию: клин — это и коробка с диагональным срезом, и
+        коробка с двумя срезами вдоль одного ребра в другой тройке осей; форма одна и та же."""
+        if not self.cuts:
+            return "cube" if self.cube else "box"
+        faces = polyhedron(x, self)
+        if len(faces) == 5:
+            return "wedge"
+        cut = [len(poly) for n, poly in faces if np.abs(n).max() < 1 - 1e-9]
+        if len(cut) >= 2:
+            return "cut_two"
+        if len(cut) == 1:
+            return "cut_corner" if cut[0] == 3 else "cut_edge"
+        return "box"
 
 
-def unpack(x, cube):
-    a, b = (0.0, 0.0) if cube else (x[0], x[1])
+def frac(z):
+    return 0.02 + 0.98 / (1 + np.exp(-np.asarray(z)))
+
+
+def box_faces(d):
+    """Грани коробки: (нормаль наружу, вершины по кругу)."""
+    faces = []
+    for ax in range(3):
+        o = [a for a in range(3) if a != ax]
+        for s in (-1, 1):
+            n = np.zeros(3)
+            n[ax] = s
+            q = []
+            for u, v in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                p = np.zeros(3)
+                p[ax] = s * d[ax] / 2
+                p[o[0]] = u * d[o[0]] / 2
+                p[o[1]] = v * d[o[1]] / 2
+                q.append(p)
+            faces.append((n, np.array(q)))
+    return faces
+
+
+def clip(faces, a, b):
+    """Отсечь многогранник плоскостью a·x + b ≤ 0 (внутри): грани обрезаются, добавляется грань среза."""
+    out, cut = [], []
+    for n, poly in faces:
+        sd = poly @ a + b
+        q = []
+        for k in range(len(poly)):
+            p0, p1, s0, s1 = poly[k], poly[(k + 1) % len(poly)], sd[k], sd[(k + 1) % len(poly)]
+            if s0 <= 0:
+                q.append(p0)
+            if (s0 < 0) != (s1 < 0) and abs(s0 - s1) > 1e-12:
+                x = p0 + (p1 - p0) * (s0 / (s0 - s1))
+                q.append(x)
+                cut.append(x)
+        if len(q) >= 3:
+            out.append((n, np.array(q)))
+    if len(cut) >= 3:
+        C = np.array(cut)
+        u = []
+        for p in C:
+            if not any(np.linalg.norm(p - w) < 1e-9 for w in u):
+                u.append(p)
+        if len(u) >= 3:
+            C = np.array(u)
+            nn = a / np.linalg.norm(a)
+            c0 = C.mean(0)
+            e1 = C[0] - c0
+            e1 /= np.linalg.norm(e1) or 1
+            e2 = np.cross(nn, e1)
+            ang = np.arctan2((C - c0) @ e2, (C - c0) @ e1)
+            out.append((nn, C[np.argsort(ang)]))
+    return out
+
+
+def cut_plane(c, d, u):
+    """Плоскость среза в координатах предмета: угол (знаки s, доли u по трём рёбрам) или ребро (ось, знаки, доли по двум)."""
+    if c[0] == "corner":
+        s = np.array(c[1], float)
+        e = u * d
+        return s / e, -((d / 2) @ (1 / e) - 1)
+    ax, s = c[1], c[2]
+    o = [k for k in range(3) if k != ax]
+    nvec = np.zeros(3)
+    rhs = -1.0
+    for k, a in enumerate(o):
+        e = u[k] * d[a]
+        nvec[a] = s[k] / e
+        rhs += (d[a] / 2) / e
+    return nvec, -rhs
+
+
+def unpack(x, spec: Spec):
+    a, b = (0.0, 0.0) if spec.cube else (x[0], x[1])
     d = np.exp([a, b, -(a + b)])
     R = Rotation.from_rotvec(x[2:5]).as_matrix()
-    t = x[5:8]
-    f = np.exp(x[8])
-    p = x[9:11]
-    return d, R, t, f, p
+    return d, R, x[5:8], np.exp(x[8]), x[9:11]
 
 
-def project_box(x, cube):
-    d, R, t, f, p = unpack(x, cube)
-    X = (BOX_V * d) @ R.T + t  # вершины в координатах камеры
-    z = np.maximum(X[:, 2], 1e-6)
-    P = p + f * X[:, :2] / z[:, None]
-    # видимость граней: нормаль наружу смотрит на камеру
+def polyhedron(x, spec: Spec):
+    """Грани многогранника в координатах предмета."""
+    d = unpack(x, spec)[0]
+    faces = box_faces(d)
+    k = 11
+    for c in spec.cuts:
+        m = 3 if c[0] == "corner" else 2
+        a, b = cut_plane(c, d, frac(x[k:k + m]))
+        faces = clip(faces, a, b)
+        k += m
+    return faces
+
+
+def project(x, spec: Spec):
+    """Рёбра на картинке: A, B (концы), видимость; вершины на картинке (уникальные) и их видимость."""
+    d, R, t, f, p = unpack(x, spec)
+    faces = polyhedron(x, spec)
     vis_f = []
-    for ax, s in BOX_F:
-        n = R[:, ax] * s
-        c = t + R[:, ax] * s * d[ax] / 2
-        vis_f.append(n @ (-c) > 0)
-    vis_e = []
-    for i, j in BOX_E:
-        fs = [k for k, (ax, s) in enumerate(BOX_F) if i in face_verts(ax, s) and j in face_verts(ax, s)]
-        vis_e.append(any(vis_f[k] for k in fs))
-    return P, np.array(vis_e), X
+    for n, poly in faces:
+        nc = R @ n
+        cc = R @ poly.mean(0) + t
+        vis_f.append(nc @ (-cc) > 0)
+    E: dict = {}
+    for fi, (n, poly) in enumerate(faces):
+        for k in range(len(poly)):
+            p0, p1 = poly[k], poly[(k + 1) % len(poly)]
+            if np.linalg.norm(p1 - p0) < 1e-9:
+                continue
+            # округлённые координаты — только чтобы узнать одно ребро в двух гранях; сами концы — точные
+            # (иначе округление съедает маленькие шаги подгонки, и она не видит, как невязка зависит от размеров)
+            ka, kb = tuple(np.round(p0, 7)), tuple(np.round(p1, 7))
+            key = (ka, kb) if ka <= kb else (kb, ka)
+            if key not in E:
+                E[key] = [(p0, p1) if ka <= kb else (p1, p0), []]
+            E[key][1].append(fi)
+    A3, B3, vis = [], [], []
+    for (p0, p1), fs in E.values():
+        A3.append(p0)
+        B3.append(p1)
+        vis.append(any(vis_f[i] for i in fs))
+    A3, B3 = np.array(A3), np.array(B3)
+    to_cam = lambda X: X @ R.T + t  # noqa: E731
+    Ac, Bc = to_cam(A3), to_cam(B3)
+    if (Ac[:, 2] <= 1e-6).any() or (Bc[:, 2] <= 1e-6).any():
+        return None
+    A = p + f * Ac[:, :2] / Ac[:, 2:3]
+    B = p + f * Bc[:, :2] / Bc[:, 2:3]
+    # вершины: уникальные концы рёбер
+    keys = {}
+    for P2, P3 in ((A, A3), (B, B3)):
+        for q2, q3, v in zip(P2, P3, vis):
+            kk = tuple(np.round(q3, 7))
+            if kk not in keys:
+                keys[kk] = [q2, False]
+            keys[kk][1] = keys[kk][1] or bool(v)
+    P = np.array([v[0] for v in keys.values()])
+    Pv = np.array([v[1] for v in keys.values()])
+    return A, B, np.array(vis), P, Pv
 
 
+# ---------- невязки ----------
 def seg_dist(Q, A, B):
     """Расстояния точек Q (N×2) до отрезков A→B (M×2): N×M."""
     v = B - A
@@ -105,47 +247,73 @@ def sample_dt(dt, Q):
     y = np.clip(Q[:, 1], 0, H - 1.001)
     x0, y0 = np.floor(x).astype(int), np.floor(y).astype(int)
     fx, fy = x - x0, y - y0
-    return (dt[y0, x0] * (1 - fx) * (1 - fy) + dt[y0, x0 + 1] * fx * (1 - fy) + dt[y0 + 1, x0] * (1 - fx) * fy + dt[y0 + 1, x0 + 1] * fx * fy)
+    return dt[y0, x0] * (1 - fx) * (1 - fy) + dt[y0, x0 + 1] * fx * (1 - fy) + dt[y0 + 1, x0] * (1 - fx) * fy + dt[y0 + 1, x0 + 1] * fx * fy
+
+
+def edge_samples(A, B, vis, n=N_EDGE_SAMPLES, margin=0.1):
+    """n точек вдоль видимых рёбер, пропорционально длине (без концов: у угла тушь бывает с зазором)."""
+    idx = np.where(vis)[0]
+    if not len(idx):
+        return np.zeros((0, 2))
+    L = np.linalg.norm(B[idx] - A[idx], axis=1) * (1 - 2 * margin)
+    cs = np.r_[0, np.cumsum(L)]
+    pos = (np.arange(n) + 0.5) / n * cs[-1]
+    k = np.clip(np.searchsorted(cs, pos, side="right") - 1, 0, len(idx) - 1)
+    u = margin + (pos - cs[k]) / np.maximum(L[k], 1e-9) * (1 - 2 * margin)
+    e = idx[k]
+    return A[e] + (B[e] - A[e]) * u[:, None]
+
+
+def bounds(spec: Spec):
+    """Пределы параметров: размеры не больше чем в ~4,5 раза друг от друга, доли среза — от почти нуля до целого."""
+    n = spec.n
+    lo = np.full(n, -np.inf)
+    hi = np.full(n, np.inf)
+    lo[0:2], hi[0:2] = -1.5, 1.5
+    lo[8], hi[8] = np.log(50.0), np.log(1e6)
+    # срез — заметная грань: не меньше 12% ребра (иначе крошечный срез «объясняет» чуть неверно нарисованный угол)
+    lo[11:], hi[11:] = np.log((0.12 - 0.02) / (1.0 - 0.12)), 5.0
+    return lo, hi
 
 
 class Fit:
-    def __init__(self, D: Drawing, cube: bool):
-        self.D, self.cube = D, cube
+    def __init__(self, D: Drawing, spec: Spec, w_model: float = 1.0):
+        self.D, self.spec, self.w_model = D, spec, w_model
         self.s = 0.01 * D.size  # единица невязки — 1% размера рисунка
-        self.cap = 8.0  # обрезка: дальше 8% — «не моя линия», вклад постоянен
+        self.cap = 8.0  # дальше 8% — «не моя линия», вклад постоянен
         L = D.lines
         tt = np.linspace(0.08, 0.92, 9)
-        self.drawn = np.array([[l["a"][0] + (l["b"][0] - l["a"][0]) * u, l["a"][1] + (l["b"][1] - l["a"][1]) * u] for l in L for u in tt]) if L else np.zeros((0, 2))
+        self.drawn = np.array([l["a"] + (l["b"] - l["a"]) * u for l in L for u in tt]) if L else np.zeros((0, 2))
         self.w_drawn = np.repeat([np.sqrt(l["len"] / D.size) for l in L], len(tt)) if L else np.zeros(0)
         self.p0 = D.center.copy()
+        self.n_res = MAX_EDGES * len(EDGE_T) + len(self.drawn) + 3
 
     def residuals(self, x):
-        P, vis, X = project_box(x, self.cube)
-        if (X[:, 2] <= 0).any():
+        pr = project(x, self.spec)
+        if pr is None:
             return np.full(self.n_res, 50.0)
-        A = np.array([P[i] for i, j in BOX_E])
-        B = np.array([P[j] for i, j in BOX_E])
-        # 1) видимые рёбра модели — на тушь
-        tt = np.linspace(0.1, 0.9, 9)
-        r1 = []
-        for k, (a, b) in enumerate(zip(A, B)):
-            q = a + (b - a) * tt[:, None]
-            v = np.minimum(sample_dt(self.D.dt, q) / self.s, self.cap) if vis[k] else np.zeros(len(tt))
-            r1.append(v)
-        r1 = np.concatenate(r1)
-        # 2) нарисованные линии — на рёбра модели (любые: невидимое ребро тоже может быть нарисовано)
+        A, B, vis, _, _ = pr
+        # поровну точек на каждое видимое ребро (как часть ребра, а не доля общей длины: иначе при изменении
+        # размеров точки скачком перебегают между рёбрами, и подгонка не понимает, куда двигаться)
+        r1 = np.zeros(MAX_EDGES * len(EDGE_T))
+        for k in range(min(len(A), MAX_EDGES)):
+            if vis[k]:
+                q = A[k] + (B[k] - A[k]) * EDGE_T[:, None]
+                r1[k * len(EDGE_T):(k + 1) * len(EDGE_T)] = self.w_model * np.minimum(sample_dt(self.D.dt, q) / self.s, self.cap)
         r2 = np.minimum(seg_dist(self.drawn, A, B).min(1) / self.s, self.cap) * self.w_drawn if len(self.drawn) else np.zeros(0)
-        # 3) слабые предпочтения: центр взгляда недалеко от середины рисунка, разумный угол обзора
         f = np.exp(x[8])
-        pr = [0.3 * (x[9] - self.p0[0]) / self.D.size, 0.3 * (x[10] - self.p0[1]) / self.D.size, 0.5 * np.log(f / (1.5 * self.D.size))]
-        return np.concatenate([r1, r2, pr])
+        pri = [0.3 * (x[9] - self.p0[0]) / self.D.size, 0.3 * (x[10] - self.p0[1]) / self.D.size, 0.5 * np.log(f / (1.5 * self.D.size))]
+        return np.concatenate([r1, r2, pri])
+
+    def cost(self, x):
+        r = self.residuals(x)
+        return float(np.sum(np.where(np.abs(r) <= 1, r**2, 2 * np.abs(r) - 1)))
 
     def run(self, x0, stages=((5, 6, 7, 0, 1), None), nfev=300):
-        self.n_res = len(self.residuals(x0))
         x = x0.copy()
         for free in stages:
-            idx = np.arange(11) if free is None else np.array(free)
-            if self.cube:
+            idx = np.arange(self.spec.n) if free is None else np.array(free)
+            if self.spec.cube:
                 idx = idx[(idx != 0) & (idx != 1)]
 
             def fun(z):
@@ -153,20 +321,60 @@ class Fit:
                 y[idx] = z
                 return self.residuals(y)
 
-            r = least_squares(fun, x[idx], loss="soft_l1", f_scale=1.0, diff_step=1e-3, max_nfev=nfev)
+            lo, hi = bounds(self.spec)
+            z0 = np.clip(x[idx], lo[idx] + 1e-6, hi[idx] - 1e-6)
+            r = least_squares(fun, z0, bounds=(lo[idx], hi[idx]), loss="soft_l1", f_scale=1.0, diff_step=1e-3, max_nfev=nfev)
             x[idx] = r.x
-        res = self.residuals(x)
-        cost = float(np.sum(np.where(np.abs(res) <= 1, res**2, 2 * np.abs(res) - 1)))
-        return x, cost
+        return x, self.cost(x)
 
 
-def init_from_vps(D: Drawing, f_mul=1.0):
-    """Начало: три направления рёбер → центр взгляда, фокус, поворот; коробка в середине рисунка."""
-    ids = list(range(len(D.lines)))
-    ft = fit_three(D.lines, ids)
-    if not ft:
-        return []
-    groups, V = ft
+# ---------- начала ----------
+def fit_k(lines, k, seed=1):
+    """k направлений рёбер (k-средних по удвоенному углу, затем уточнение точек схода)."""
+    if len(lines) < k + 2:
+        return None
+    S = np.array([[*l["a"], *l["b"]] for l in lines], float)
+    c = S.reshape(-1, 2).mean(0)
+    sc = np.ptp(S.reshape(-1, 2), 0).max() / 2 or 1
+    N = (S - np.r_[c, c]) / sc
+    w = np.array([l["len"] for l in lines])
+    th = np.arctan2(N[:, 3] - N[:, 1], N[:, 2] - N[:, 0])
+    X = np.c_[np.cos(2 * th), np.sin(2 * th)]
+    rng = np.random.default_rng(seed)
+    best = None
+    for _ in range(10):
+        cen = [X[rng.choice(len(X), p=w / w.sum())]]
+        for _k in range(k - 1):
+            d2 = np.min([((X - q) ** 2).sum(1) for q in cen], axis=0) * w
+            cen.append(X[rng.choice(len(X), p=d2 / d2.sum())] if d2.sum() > 0 else X[0])
+        lab = np.argmin([((X - q) ** 2).sum(1) for q in cen], axis=0)
+        for _it in range(15):
+            if min((lab == j).sum() for j in range(k)) < 2:
+                break
+            V = [_vp_fit(N[lab == j], w[lab == j]) for j in range(k)]
+            new = np.argmin(np.array([_sin_to(N, v) for v in V]), axis=0)
+            if (new == lab).all():
+                break
+            lab = new
+        if min((lab == j).sum() for j in range(k)) < 2:
+            continue
+        V = [_vp_fit(N[lab == j], w[lab == j]) for j in range(k)]
+        E = np.array([_sin_to(N, v) for v in V])
+        cost = float((w * E.min(0) ** 2).sum())
+        if best is None or cost < best[0]:
+            best = (cost, V, [w[lab == j].sum() for j in range(k)])
+    if best is None:
+        return None
+    out = []
+    for v in best[1]:
+        if abs(v[2]) * 1e4 < np.hypot(v[0], v[1]):
+            out.append({"pt": None, "dir": (v[:2] / np.hypot(v[0], v[1])).tolist()})
+        else:
+            out.append({"pt": (v[:2] / v[2] * sc + c).tolist(), "dir": None})
+    return out, best[2]
+
+
+def init_from_three(D: Drawing, V, f_mul=1.0):
     p = D.center.copy()
     fin = [np.array(v["pt"]) for v in V if v["pt"] is not None]
     f = 1.5 * D.size
@@ -188,75 +396,341 @@ def init_from_vps(D: Drawing, f_mul=1.0):
     f *= f_mul
     dirs = []
     for v in V:
-        dvec = np.r_[np.array(v["pt"]) - p, f] if v["pt"] is not None else np.r_[np.array(v["dir"]), 0.0]
-        dirs.append(dvec / np.linalg.norm(dvec))
+        dv = np.r_[np.array(v["pt"]) - p, f] if v["pt"] is not None else np.r_[np.array(v["dir"]), 0.0]
+        dirs.append(dv / np.linalg.norm(dv))
     U, _, Vt = np.linalg.svd(np.array(dirs).T)
     R = U @ Vt
     if np.linalg.det(R) < 0:
         R[:, 2] *= -1
     Z = f * 1.5 / D.size
-    t = Z * np.r_[(D.center - p) / f, 1.0]
     x = np.zeros(11)
     x[2:5] = Rotation.from_matrix(R).as_rotvec()
-    x[5:8] = t
+    x[5:8] = Z * np.r_[(D.center - p) / f, 1.0]
     x[8] = np.log(f)
     x[9:11] = p
-    return [x]
+    return x
 
 
-def starts(D: Drawing):
-    """Начала подгонки: по точкам схода при трёх фокусах и с поворотом на ±15° вокруг каждой оси
-    (неверный угол или ребро портят оценку точек схода, и подгонка из одного начала застревает)."""
-    out = []
-    for fm in (1.0, 0.6, 1.7):
-        for x0 in init_from_vps(D, fm):
-            out.append(x0)
-            if fm != 1.0:
+def frames(D: Drawing, n_hyp: int = 4000, top: int = 6, seed: int = 1):
+    """Тройки перпендикулярных направлений рёбер (поворот и фокус камеры), которым подчиняется больше всего
+    длины нарисованных линий. Устойчиво к лишним линиям (рёбрам среза): они не тянут ответ, а просто не
+    попадают в подсчёт. Пара линий → точка схода; две точки при центре взгляда p → фокус и третья точка."""
+    L = D.lines
+    if len(L) < 4:
+        return []
+    a = np.array([l["a"] for l in L], float)
+    b = np.array([l["b"] for l in L], float)
+    ln = np.array([l["len"] for l in L])
+    hl = np.cross(np.c_[a, np.ones(len(L))], np.c_[b, np.ones(len(L))])  # однородные прямые
+    mid = (a + b) / 2
+    dirs = (b - a) / ln[:, None]
+    # допуск по углу: конец линии может уйти на ~2 px от прямой на точку схода, но не меньше 1°
+    tol = np.maximum(np.sin(np.radians(1.0)), 2.0 / (ln / 2))
+    rng = np.random.default_rng(seed)
+    w = ln / ln.sum()
+    centers = [D.center, np.array([D.shape[1] / 2, D.shape[0] / 2])]
+
+    def inl(v):
+        """Доля длины линий, идущих в точку v (однородную)."""
+        u = v[:2][None] - mid * v[2]
+        u = u * np.sign(v[2] if abs(v[2]) > 1e-12 else 1.0)
+        nu = np.linalg.norm(u, axis=1)
+        sn = np.abs(dirs[:, 0] * u[:, 1] - dirs[:, 1] * u[:, 0]) / np.maximum(nu, 1e-12)
+        return sn <= tol
+
+    hyps = []
+    for _ in range(n_hyp):
+        i, j, k, m = rng.choice(len(L), 4, replace=False, p=w)
+        v1, v2 = np.cross(hl[i], hl[j]), np.cross(hl[k], hl[m])
+        for p in centers:
+            # направления в камере: точка (x, y, 1) → (x − p, f) или направление (dx, dy, 0)
+            def ray(v, f):
+                r = np.r_[v[:2] - p * v[2], f * v[2]]
+                return r / (np.linalg.norm(r) or 1)
+
+            # f² = −(v1 − p)·(v2 − p) для конечных точек; если одна бесконечна — f не определить, берём 1,5 размера
+            if abs(v1[2]) > 1e-9 and abs(v2[2]) > 1e-9:
+                q1, q2 = v1[:2] / v1[2] - p, v2[:2] / v2[2] - p
+                f2 = -(q1 @ q2)
+                if f2 <= 0:
+                    continue
+                f = np.sqrt(f2)
+            else:
+                f = 1.5 * D.size
+            d1, d2 = ray(v1, f), ray(v2, f)
+            if abs(d1 @ d2) > 0.1:
                 continue
-            R0 = Rotation.from_rotvec(x0[2:5])
-            for ax in range(3):
-                for sg in (-1, 1):
-                    x1 = x0.copy()
-                    x1[2:5] = (Rotation.from_rotvec(np.eye(3)[ax] * sg * np.radians(15)) * R0).as_rotvec()
-                    out.append(x1)
+            d2 = d2 - d1 * (d1 @ d2)
+            d2 /= np.linalg.norm(d2)
+            d3 = np.cross(d1, d2)
+            V = [np.r_[f * d[:2] + p * d[2], d[2]] for d in (d1, d2, d3)]
+            m1, m2, m3 = inl(V[0]), inl(V[1]), inl(V[2])
+            score = float(ln[m1 | m2 | m3].sum() / ln.sum())
+            # у видимого предмета нарисованы все три направления: тройка, где одному направлению не подчиняется
+            # и двух линий, — не поза предмета (у клина так побеждает пара «ось + наклонная грань»)
+            ok3 = min(m1.sum(), m2.sum(), m3.sum()) >= 2
+            hyps.append((score + (1.0 if ok3 else 0.0), np.array([d1, d2, d3]).T, f, p.copy()))
+    hyps.sort(key=lambda h: -h[0])
+    out = []
+    for h in hyps:
+        # разные позы (с точностью до симметрий коробки — перестановки и знаки осей)
+        if any(np.abs(np.abs(h[1].T @ o[1]).max(1) - 1).max() < 0.01 and abs(np.log(h[2] / o[2])) < 0.15 for o in out):
+            continue
+        out.append(h)
+        if len(out) >= top:
+            break
     return out
 
 
-def fit_box(D: Drawing, cube: bool):
-    """Все начала — коротко, два лучших — до конца."""
+def frame_start(D: Drawing, R, f, p):
+    if np.linalg.det(R) < 0:
+        R = R.copy()
+        R[:, 2] *= -1
+    x = np.zeros(11)
+    x[2:5] = Rotation.from_matrix(R).as_rotvec()
+    Z = f * 1.5 / D.size
+    x[5:8] = Z * np.r_[(D.center - p) / f, 1.0]
+    x[8] = np.log(f)
+    x[9:11] = p
+    return x
+
+
+def starts(D: Drawing):
+    """Начала: тройки направлений, которым подчиняется больше всего линий (устойчиво к линиям среза), затем
+    три направления по всем линиям при трёх фокусах и с поворотами на ±15°, и все тройки из четырёх."""
+    out = [frame_start(D, R, f, p) for _, R, f, p in frames(D)]
+    triples = []
+    f3 = fit_k(D.lines, 3)
+    if f3:
+        triples.append(f3[0])
+    f4 = fit_k(D.lines, 4)
+    if f4:
+        for comb in itertools.combinations(range(4), 3):
+            triples.append([f4[0][j] for j in comb])
+    for ti, V in enumerate(triples):
+        for fm in (1.0, 0.6, 1.7) if ti == 0 else (1.0,):
+            x0 = init_from_three(D, V, fm)
+            out.append(x0)
+            if ti == 0 and fm == 1.0:
+                R0 = Rotation.from_rotvec(x0[2:5])
+                for ax in range(3):
+                    for sg in (-1, 1):
+                        x1 = x0.copy()
+                        x1[2:5] = (Rotation.from_rotvec(np.eye(3)[ax] * sg * np.radians(15)) * R0).as_rotvec()
+                        out.append(x1)
+    return out
+
+
+def fit_spec(D: Drawing, spec: Spec, inits, keep=2, nfev_quick=40):
+    """Все начала — коротко, лучшие keep — до конца."""
     quick = []
-    for x0 in starts(D):
-        F = Fit(D, cube)
-        x, cost = F.run(x0, stages=((5, 6, 7, 0, 1), None), nfev=40)
+    for x0 in inits:
+        F = Fit(D, spec)
+        x, cost = F.run(x0, stages=((5, 6, 7, 0, 1), None), nfev=nfev_quick)
         quick.append((cost, x))
     quick.sort(key=lambda q: q[0])
     best = None
-    for _, x0 in quick[:2]:
-        F = Fit(D, cube)
+    fulls = []
+    for _, x0 in quick[:keep]:
+        F = Fit(D, spec)
         x, cost = F.run(x0, stages=(None,))
+        fulls.append((cost, x))
         if best is None or cost < best[1]:
-            best = (x, cost, F)
+            best = (x, cost, spec)
+    # другие позы коробки — начала для срезов (у срезанной формы лучшая коробка часто повёрнута не так)
+    best = best + (sorted(fulls, key=lambda q: q[0]) + quick[keep:],) if best else None
     return best
 
 
-def analyze(path: str, cube_intent: bool | None = None) -> dict:
-    """Подгонка коробки и куба; ошибки — линии, не легшие на рёбра лучшей модели."""
+# ---------- срезы ----------
+CORNERS = [tuple(s) for s in itertools.product((-1, 1), repeat=3)]
+EDGES = [(ax, s) for ax in range(3) for s in itertools.product((-1, 1), repeat=2)]
+
+
+def cut_evidence(D: Drawing, x, spec: Spec):
+    """Улики для среза у каждого угла и ребра коробки: длина необъяснённых линий рядом и видимые рёбра
+    коробки без туши рядом (доли размера рисунка)."""
+    d, R, t, f, p = unpack(x, spec)
+    pr = project(x, spec)
+    A, B, vis, _, _ = pr
+    tol = max(5.0, 0.025 * D.size)
+    unexpl = []
+    for l in D.lines:
+        q = np.array([l["a"] + (l["b"] - l["a"]) * u for u in np.linspace(0, 1, 7)])
+        if seg_dist(q, A, B).min(1).max() > tol:
+            unexpl.append(q)
+    # точки видимых рёбер без туши
+    q = edge_samples(A, B, vis, n=200, margin=0.02)
+    empty = q[sample_dt(D.dt, q) > tol] if len(q) else np.zeros((0, 2))
+    proj = lambda X: p + f * (X @ R.T + t)[:, :2] / (X @ R.T + t)[:, 2:3]  # noqa: E731
+    out = []
+    for s in CORNERS:
+        c3 = np.array(s) * d / 2
+        c2 = proj(c3[None])[0]
+        r = 0.35 * D.size
+        ev = sum(float(np.linalg.norm(u[-1] - u[0])) for u in unexpl if np.linalg.norm(u.mean(0) - c2) < r) + len([e for e in empty if np.linalg.norm(e - c2) < r]) * D.size / 200
+        out.append((ev / D.size, ("corner", s)))
+    for ax, s in EDGES:
+        o = [k for k in range(3) if k != ax]
+        c3 = np.zeros(3)
+        c3[o[0]] = s[0] * d[o[0]] / 2
+        c3[o[1]] = s[1] * d[o[1]] / 2
+        a3, b3 = c3.copy(), c3.copy()
+        a3[ax], b3[ax] = -d[ax] / 2, d[ax] / 2
+        a2, b2 = proj(np.array([a3, b3]))
+        r = 0.25 * D.size
+        near = lambda q: seg_dist(np.atleast_2d(q), a2[None], b2[None])[:, 0] < r  # noqa: E731
+        ev = sum(float(np.linalg.norm(u[-1] - u[0])) for u in unexpl if near(u.mean(0)).all()) + (near(empty).sum() if len(empty) else 0) * D.size / 200
+        out.append((ev / D.size, ("edge", ax, s)))
+    out.sort(key=lambda e: -e[0])
+    return out, len(unexpl), len(empty)
+
+
+def cut_support(D: Drawing, x, spec: Spec) -> float:
+    """Доля длины видимых рёбер в плоскостях срезов, лежащих на туши: срез принимается, только если его рёбра
+    нарисованы (сдвинутый угол не даёт третьей линии среза — срез его не объяснит). Видимые рёбра среза —
+    и края самой грани среза, и края соседних граней, если грань среза смотрит от зрителя."""
+    d = unpack(x, spec)[0]
+    planes = []
+    k = 11
+    for c in spec.cuts:
+        m = 3 if c[0] == "corner" else 2
+        planes.append(cut_plane(c, d, frac(x[k:k + m])))
+        k += m
+    pr = project(x, spec)
+    if pr is None or not planes:
+        return 0.0
+    A, B, vis, _, _ = pr
+    # концы рёбер в координатах предмета — по проекции не восстановить, поэтому пересчитываем рёбра заново
+    faces = polyhedron(x, spec)
+    seen = {}
+    for n, poly in faces:
+        for i in range(len(poly)):
+            p0, p1 = poly[i], poly[(i + 1) % len(poly)]
+            on = any(abs(a @ p0 + b) < 1e-7 and abs(a @ p1 + b) < 1e-7 for a, b in planes)
+            ka, kb = tuple(np.round(p0, 7)), tuple(np.round(p1, 7))
+            seen[(ka, kb) if ka <= kb else (kb, ka)] = seen.get((ka, kb) if ka <= kb else (kb, ka), False) or on
+    flags = list(seen.values())
+    tol = max(5.0, 0.025 * D.size)
+    tot = cov = 0.0
+    for k2 in range(len(A)):
+        if k2 >= len(flags) or not flags[k2] or not vis[k2]:
+            continue
+        q = A[k2] + (B[k2] - A[k2]) * np.linspace(0.1, 0.9, 9)[:, None]
+        L = float(np.linalg.norm(B[k2] - A[k2]))
+        tot += L
+        cov += L * float((sample_dt(D.dt, q) <= tol).mean())
+    return cov / tot if tot else 0.0
+
+
+ALL_CUTS = [("corner", s) for s in CORNERS] + [("edge", ax, s) for ax, s in EDGES]
+
+
+def cut_candidates(D: Drawing, x0, spec0: Spec, cube: bool, nfev=10):
+    """Каждое место ещё одного среза от позы x0: подгонка только самого среза (2–3 параметра, дёшево)."""
+    out = []
+    k0 = spec0.n
+    for c in ALL_CUTS:
+        if c in spec0.cuts:
+            continue
+        spec = Spec(cube, spec0.cuts + (c,))
+        m = 3 if c[0] == "corner" else 2
+        for u0 in ((-0.6,) * m, (3.0,) * m) if c[0] == "edge" else ((-0.6,) * m, (0.4,) * m):  # доли ~0,37 / ~0,6 / почти целиком
+            F = Fit(D, spec)
+            x, cst = F.run(np.r_[x0[:k0], u0], stages=(list(range(k0, k0 + m)),), nfev=nfev)
+            out.append((cst, x, spec))
+    return out
+
+
+def refine(D: Drawing, cands, top=4):
+    """Лучшие кандидаты — вместе с позой и камерой коротко, лучший — до конца."""
+    cands = sorted(cands, key=lambda q: q[0])[:top]
+    mid = []
+    for cst, x, spec in cands:
+        F = Fit(D, spec)
+        x, cst = F.run(x, stages=(None,), nfev=40)
+        mid.append((cst, x, spec))
+    cst, x, spec = min(mid, key=lambda q: q[0])
+    F = Fit(D, spec)
+    x, cst = F.run(x, stages=(None,))
+    return x, cst, spec
+
+
+def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses: int = 6):
+    """Срезы. Поза коробки, искажённая срезом, — главная беда, поэтому место среза ищется от нескольких поз
+    коробки сразу, а выбирается по невязке «коробка + срез», а не голой коробки. Срез принимается, только если
+    объясняет рисунок намного лучше и его рёбра нарисованы; затем так же — второй срез."""
+    x0, cost0, spec0, others = base
+    poses = [x0] + list(framed)[:n_poses]
+    cands = []
+    for xp in poses:
+        cands += cut_candidates(D, xp, spec0, cube)
+    x, cst, spec = refine(D, cands)
+
+    def gains(new, old):
+        # и во сколько раз, и на сколько: мелкое улучшение уже хорошо объяснённого рисунка — не повод для среза
+        return new < CUT_GAIN * old and old - new > CUT_ABS
+
+    if not gains(cst, cost0) or cut_support(D, x, spec) < CUT_SUPPORT:
+        return None
+    cur = (x, cst, spec)
+    for _ in range(max_cuts - 1):
+        x, cst, spec = refine(D, cut_candidates(D, cur[0], cur[2], cube), top=3)
+        if not gains(cst, cur[1]) or cut_support(D, x, spec) < CUT_SUPPORT:
+            break
+        cur = (x, cst, spec)
+    return cur
+
+
+def framed_poses(D: Drawing, cube: bool):
+    """Позы по тройкам направлений: поворот как у тройки (он устойчив к линиям среза), подгоняются только
+    положение, размеры и камера — голая коробка не успевает повернуться, подстраиваясь под срез."""
+    out = []
+    for _, R, f, p in frames(D):
+        x0 = frame_start(D, R, f, p)
+        F = Fit(D, Spec(cube))
+        x, c = F.run(x0, stages=((5, 6, 7, 0, 1, 8, 9, 10),), nfev=40)
+        out.append((c, x))
+    out.sort(key=lambda q: q[0])
+    return [q[1] for q in out]
+
+
+def best_model(D: Drawing, cube: bool, inits):
+    base = fit_spec(D, Spec(cube), inits)
+    if base is None:
+        return None
+    # рисунок коробкой объяснён — срезы не нужны (дёшево и без лишних гипотез)
+    if base[1] <= 0.02 * len(D.lines) * 9 + 2:
+        return base[:3]
+    cut = try_cuts(D, base, cube, framed=framed_poses(D, cube))
+    return cut if cut is not None else base[:3]
+
+
+# ---------- разбор ----------
+def analyze(path: str, cuts: bool = True) -> dict:
+    """Лучшая модель (коробка или со срезом), куб или брусок; ошибки — линии, не легшие на её рёбра."""
     D = load(path)
     out = {"lines": len(D.lines), "size": D.size}
-    fb = fit_box(D, cube=False)
-    fc = fit_box(D, cube=True)
-    if fb is None:
+    inits = starts(D)
+    if not inits:
         out["error"] = "no-fit"
         return out
-    x, cost, F = fb
-    d, R, t, f, p = unpack(x, False)
-    P, vis, X = project_box(x, False)
-    A = np.array([P[i] for i, j in BOX_E])
-    B = np.array([P[j] for i, j in BOX_E])
+    mb = best_model(D, False, inits) if cuts else fit_spec(D, Spec(False), inits)[:3]
+    if mb is None:
+        out["error"] = "no-fit"
+        return out
+    x, cost, spec = mb
+    # куб: та же форма (с тем же срезом), но равные рёбра; начало — от найденной модели
+    spec_c = Spec(True, spec.cuts)
+    Fc = Fit(D, spec_c)
+    xc0 = x.copy()
+    xc, cost_c = Fc.run(xc0, stages=(None,))
+    d, R, t, f, p = unpack(x, spec)
+    A, B, vis, P, Pv = project(x, spec)
     tol = max(5.0, 0.025 * D.size)
     bad = []
     for k, l in enumerate(D.lines):
-        q = np.array([[l["a"][0] + (l["b"][0] - l["a"][0]) * u, l["a"][1] + (l["b"][1] - l["a"][1]) * u] for u in np.linspace(0, 1, 11)])
+        q = np.array([l["a"] + (l["b"] - l["a"]) * u for u in np.linspace(0, 1, 11)])
         dist = seg_dist(q, A, B)
         e = int(np.argmin(dist.mean(0)))
         r = float(dist[:, e].max())
@@ -265,34 +739,41 @@ def analyze(path: str, cube_intent: bool | None = None) -> dict:
         # неверная линия: сильно в стороне от своего ребра, или повёрнута (у длинной линии) и заметно смещена.
         # Пороги — по стенду: у верных линий угол к ребру модели почти всегда до 2,6°, у повёрнутых — от 3,7°
         if r > 1.3 * tol or (ang > ANG_BAD and l["len"] >= 0.12 * D.size and r > 0.5 * tol):
-            bad.append({"line": k, "off": r, "angle": ang, "edge": e, "a": l["a"].tolist(), "b": l["b"].tolist()})
-    # видимые рёбра модели без туши — ребро не нарисовано
+            ea = float(seg_dist(np.atleast_2d(l["a"]), A[e][None], B[e][None])[0, 0])
+            eb = float(seg_dist(np.atleast_2d(l["b"]), A[e][None], B[e][None])[0, 0])
+            bad.append({"line": k, "off": r, "angle": ang, "edge": e, "a": l["a"].tolist(), "b": l["b"].tolist(), "off_a": ea, "off_b": eb})
     missing = []
-    for k, (a, b) in enumerate(zip(A, B)):
+    for k in range(len(A)):
         if not vis[k]:
             continue
-        q = a + (b - a) * np.linspace(0.15, 0.85, 15)[:, None]
+        q = A[k] + (B[k] - A[k]) * np.linspace(0.15, 0.85, 15)[:, None]
         cov = float((sample_dt(D.dt, q) <= tol).mean())
         if cov < 0.5:
-            missing.append({"edge": k, "cover": cov})
+            missing.append({"edge": k, "cover": cov, "a": A[k].tolist(), "b": B[k].tolist()})
     ratio = float(d.max() / d.min())
-    # куб или брусок: насколько хуже объясняет рисунок модель с равными рёбрами
-    worse = (fc[1] - cost) / max(cost, 1e-6) if fc else 0.0
+    worse = (cost_c - cost) / max(cost, 1e-6)
     out.update(
+        kind=spec.kind(x),
+        cuts=[list(c[:1]) + [list(v) if isinstance(v, tuple) else v for v in c[1:]] for c in spec.cuts],
         not_cube=bool(worse > CUBE_COST and ratio > 1.2),
         cube_worse=float(worse),
         cost=cost,
-        cost_cube=fc[1] if fc else None,
+        cost_cube=cost_c,
         dims=d.tolist(),
         ratio=ratio,
         f=float(f),
         p=p.tolist(),
         R=R.tolist(),
         P=P.tolist(),
+        P_visible=Pv.tolist(),
+        A=A.tolist(),
+        B=B.tolist(),
         visible=vis.tolist(),
         bad=bad,
         missing=missing,
         tol=tol,
+        drawn=[[l["a"].tolist(), l["b"].tolist()] for l in D.lines],
+        image=[int(D.shape[1]), int(D.shape[0])],
     )
     return out
 
@@ -301,19 +782,17 @@ def render(path: str, r: dict, out: str):
     """Картинка разбора: рисунок бледно, модель (как надо) — зелёным пунктиром, неверные линии — красным."""
     img = cv2.imread(path)
     vis = (img * 0.45 + 140).astype(np.uint8)
-    if "P" in r:
-        P = np.array(r["P"])
-        for k, (i, j) in enumerate(BOX_E):
-            a, b = P[i], P[j]
+    if "A" in r:
+        for a, b, v in zip(np.array(r["A"]), np.array(r["B"]), r["visible"]):
             L = np.linalg.norm(b - a)
-            step = 10 if r["visible"][k] else 5
+            step = 10 if v else 5
             for t0 in np.arange(0, L, 2 * step):
                 p0 = a + (b - a) * t0 / L
                 p1 = a + (b - a) * min(L, t0 + step) / L
-                cv2.line(vis, tuple(np.round(p0).astype(int)), tuple(np.round(p1).astype(int)), (60, 170, 60), 2 if r["visible"][k] else 1, cv2.LINE_AA)
+                cv2.line(vis, tuple(np.round(p0).astype(int)), tuple(np.round(p1).astype(int)), (60, 170, 60), 2 if v else 1, cv2.LINE_AA)
         for b in r["bad"]:
             cv2.line(vis, tuple(np.round(b["a"]).astype(int)), tuple(np.round(b["b"]).astype(int)), (40, 40, 220), 3, cv2.LINE_AA)
-        txt = f"{'NOT A CUBE ' if r.get('not_cube') else ''}edges {':'.join(f'{x / min(r['dims']):.2f}' for x in sorted(r['dims']))}  bad lines {len(r['bad'])}"
+        txt = f"{r.get('kind', '')}  {'NOT A CUBE ' if r.get('not_cube') else ''}edges {':'.join(f'{x / min(r['dims']):.2f}' for x in sorted(r['dims']))}  bad lines {len(r['bad'])}"
         cv2.putText(vis, txt, (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (40, 40, 180), 2, cv2.LINE_AA)
     cv2.imwrite(out, vis)
 
@@ -321,6 +800,6 @@ def render(path: str, r: dict, out: str):
 if __name__ == "__main__":
     a = sys.argv[1:]
     res = analyze(a[0])
-    print({k: v for k, v in res.items() if k in ("lines", "ratio", "not_cube", "cube_worse", "f")}, "неверных линий:", len(res.get("bad", [])))
+    print({k: v for k, v in res.items() if k in ("lines", "kind", "ratio", "not_cube", "cube_worse", "f")}, "неверных линий:", len(res.get("bad", [])))
     if len(a) > 1:
         render(a[0], res, a[1])
