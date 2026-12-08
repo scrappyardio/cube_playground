@@ -3858,6 +3858,112 @@
         ells: [e.i],
       }),
     );
+    // Незамкнутые углы — без подгонки, по самим линиям: длинное ребро должно упираться концами в другие линии
+    // (угол, соседнее ребро, эллипс, дуга) или пересекать их с небольшим выносом за угол. Конец, к которому
+    // не подходит ничего, висит в воздухе: угол не замкнут — предмет не дорисован или развалился.
+    let openEnds = [];
+    if (opt.openEnds !== !1) {
+      let ellPts = (res.ellipses || []).flatMap((e) =>
+          [...Array(24).keys()].map((k) => {
+            let t = (k / 24) * 2 * Math.PI,
+              ca = Math.cos(e.ang),
+              sa = Math.sin(e.ang),
+              x = e.a * Math.cos(t),
+              y = e.b * Math.sin(t);
+            return [e.c[0] + x * ca - y * sa, e.c[1] + x * sa + y * ca];
+          }),
+        ),
+        softPts = [...curveStrokes.flat(), ...ellPts],
+        dSeg = (p, a, b) => {
+          let vx = b[0] - a[0],
+            vy = b[1] - a[1],
+            t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / (vx * vx + vy * vy || 1)));
+          return Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy);
+        },
+        inter = (a, b, c, d) => {
+          let r = [b[0] - a[0], b[1] - a[1]],
+            s2 = [d[0] - c[0], d[1] - c[1]],
+            den = r[0] * s2[1] - r[1] * s2[0];
+          if (Math.abs(den) < 1e-9) return null;
+          let w = [c[0] - a[0], c[1] - a[1]];
+          return { t: (w[0] * s2[1] - w[1] * s2[0]) / den, u: (w[0] * r[1] - w[1] * r[0]) / den };
+        },
+        W = opt.w || 1e9,
+        Hh = opt.h || 1e9,
+        inkNear = (p, l, tol) => {
+          let ink = inkM;
+          if (!ink || !ink.data) return !1;
+          let f = ink.f || 1,
+            ox = ink.ox || 0,
+            oy = ink.oy || 0,
+            own = Math.max(2.5, 0.35 * tol),
+            cx = (p[0] - ox) / f - 0.5,
+            cy = (p[1] - oy) / f - 0.5,
+            R = Math.ceil(tol / f);
+          for (let dy = -R; dy <= R; dy++)
+            for (let dx = -R; dx <= R; dx++) {
+              let x = Math.round(cx) + dx,
+                y = Math.round(cy) + dy;
+              if (x < 0 || y < 0 || x >= ink.W || y >= ink.H || !ink.data[y * ink.W + x]) continue;
+              let q = [(x + 0.5) * f + ox, (y + 0.5) * f + oy];
+              if (Math.hypot(q[0] - p[0], q[1] - p[1]) > tol) continue;
+              if (dSeg(q, l.a, l.b) > own) return !0;
+            }
+          // пунктир: тушь на продолжении линии в трёх допусках (следующий штрих)
+          let qq = Math.hypot(l.a[0] - p[0], l.a[1] - p[1]) < 1e-6 ? l.b : l.a,
+            dir = bt([p[0] - qq[0], p[1] - qq[1]]),
+            nrm = [-dir[1], dir[0]];
+          for (let t = tol; t <= 3 * tol; t += Math.max(1, f))
+            for (let o = -own; o <= own; o += Math.max(1, f)) {
+              let x = Math.round((p[0] + dir[0] * t + nrm[0] * o - ox) / f - 0.5),
+                y = Math.round((p[1] + dir[1] * t + nrm[1] * o - oy) / f - 0.5);
+              if (x >= 0 && y >= 0 && x < ink.W && y < ink.H && ink.data[y * ink.W + x]) return !0;
+            }
+          return !1;
+        };
+      for (let l of lines) {
+        if ((l.state !== "ok" && l.state !== "err" && l.state !== "warn") || l.len < 0.06 * diag) continue;
+        // допуск на зазор в углу: у распознанной картинки линия обрывается за несколько пикселей до угла
+        let size = compSize.get(compOf[l.id]) || diag,
+          tol = Math.max(10, 0.06 * size);
+        for (let [p, q] of [
+          [l.a, l.b],
+          [l.b, l.a],
+        ]) {
+          // у края картинки линию мог обрезать кадр
+          if (p[0] < 6 || p[1] < 6 || p[0] > W - 6 || p[1] > Hh - 6) continue;
+          let ok = L.some((m) => {
+            if (m.id === l.id) return !1;
+            if (dSeg(p, m.a, m.b) <= tol) return !0;
+            // вынос за угол: ребро пересекает линию m недалеко от своего конца
+            let x = inter(q, p, m.a, m.b);
+            if (x && x.t >= 0.75 && x.t <= 1 && x.u >= -0.05 && x.u <= 1.05) return !0;
+            // пунктир: на продолжении линии (в трёх допусках) — следующий кусок той же прямой
+            if (F(m.d, L[l.id].d) > 6) return !1;
+            let dir = bt([p[0] - q[0], p[1] - q[1]]);
+            return [m.a, m.b].some((e) => {
+              let ax = (e[0] - p[0]) * dir[0] + (e[1] - p[1]) * dir[1],
+                pe = Math.abs((e[0] - p[0]) * dir[1] - (e[1] - p[1]) * dir[0]);
+              return ax > 0 && ax <= 3 * tol && pe <= Math.max(3, 0.35 * tol);
+            });
+          });
+          ok || (ok = softPts.some((c) => Math.hypot(c[0] - p[0], c[1] - p[1]) <= tol));
+          // тушь у конца, кроме самой линии: угол, до которого распознавание не довело линию, следующий
+          // кусок пунктира, чужой штрих — конец не висит
+          ok || (ok = inkNear(p, l, tol));
+          ok || openEnds.push({ line: l.id, p, r: tol });
+        }
+      }
+    }
+    res.openEnds = openEnds;
+    openEnds.length &&
+      res.issues.push({
+        sev: 2,
+        kind: "open",
+        title: openEnds.length === 1 ? "Ребро не доходит до угла" : `${openEnds.length} ${plural(openEnds.length, "конец ребра висит", "конца рёбер висят", "концов рёбер висят")} в воздухе`,
+        text: "К этим концам рёбер не подходит ни одна линия: угол не замкнут — предмет не дорисован или развалился. Красный кружок — открытый конец; доведи ребро до угла, где оно встречается с соседними рёбрами.",
+        lines: [...new Set(openEnds.map((o) => o.line))],
+      });
     let errs = lines.filter((l) => l.state === "err"),
       errMiss = errs.filter((l) => !l.strict),
       errOut = errs.filter((l) => l.strict),
@@ -3915,7 +4021,7 @@
       ellErr: res.ellipses.filter((e) => e.state === "err").length,
     };
     // балл: доля длины линий без ошибок, минус точки схода не на горизонте и перекос
-    let pen = res.issues.reduce((g, i) => g + (i.kind === "offhor" ? (i.sev === 2 ? 10 : 4) : i.kind === "vert3" ? 12 : i.kind === "lens" ? 4 : i.kind === "ellipse" ? (i.sev === 2 ? 6 : 2) : i.kind === "cube" || i.kind === "camera" ? (i.sev === 2 ? 12 : 4) : 0), 0);
+    let pen = res.issues.reduce((g, i) => g + (i.kind === "offhor" ? (i.sev === 2 ? 10 : 4) : i.kind === "vert3" ? 12 : i.kind === "lens" ? 4 : i.kind === "ellipse" ? (i.sev === 2 ? 6 : 2) : i.kind === "cube" || i.kind === "camera" ? (i.sev === 2 ? 12 : 4) : i.kind === "open" ? Math.min(20, 8 * i.lines.length) : 0), 0);
     res.score = res.vps.length ? Math.max(0, Math.round(100 * (1 - (errLen + 0.25 * warnLen) / useLen) - pen)) : null;
     opt.boxes !== !1 && wholeBoxes(strokes, opt, res, raw.length);
     return (res.ms = zt() - t0), res;
@@ -3933,6 +4039,10 @@
           score: b.diag && b.diag.score ? b.diag.score.total : null,
           grade: b.diag && b.diag.score ? b.diag.score.grade : "",
           issues: (b.diag ? b.diag.issues : []).filter((i) => i.kind !== "loose").slice(0, 4).map((i) => ({ sev: i.sev, title: i.title })),
+          all: (b.diag ? b.diag.issues : []).map((i) => ({ sev: i.sev, kind: i.kind, title: i.title, text: i.text })),
+          // направления, где у коробки меньше трёх рёбер, и «проверка неполная» (линии в её области не стали рёбрами)
+          few: b.diag && b.diag.families ? b.diag.families.filter((c) => c.n > 0 && c.n < 3).length : 0,
+          partial: !!(b.diag && b.diag.score && b.diag.score.partial),
           segs: b.lineIds.map((i) => [v.lines[i].a, v.lines[i].b]),
           P: b.fits && b.fits.box ? b.fits.box.P : null,
           // как надо: правильная коробка (в режиме кубов — куб), подогнанная к рисунку

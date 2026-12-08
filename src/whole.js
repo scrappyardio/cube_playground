@@ -405,6 +405,13 @@
         (ctx.globalAlpha = on ? 1 : 0.3), (ctx.fillStyle = c), (ctx.font = `700 ${px(13)}px ui-monospace, monospace`);
         ctx.fillText(`${i + 1}: ${b.score ?? "—"}`, x, y - px(6)), (ctx.globalAlpha = 1);
       });
+    // открытые концы рёбер: к ним не подходит ни одна линия (угол не замкнут)
+    for (const o of res.openEnds || []) {
+      const on = !sel || (sel.lines && sel.lines.has(o.line));
+      if (!on) continue;
+      ctx.beginPath(), ctx.arc(o.p[0], o.p[1], Math.max(px(7), o.r * 0.6), 0, 7);
+      (ctx.strokeStyle = col.bad), (ctx.lineWidth = px(2)), ctx.stroke();
+    }
     // коробки целиком: рамка и пропорции рёбер в пространстве
     (res.boxFits || []).forEach((b) => {
       if (!b.state) return;

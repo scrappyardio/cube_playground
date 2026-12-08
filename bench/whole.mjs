@@ -297,6 +297,24 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`набросок пистолета: линий ${r.lines.length}, сходятся ${r.stats.ok}, ошибок ${sev2.length}; по трём точкам: точек ${r3.vps.length}, ${sev2s.map((i) => i.title).join("; ") || "ошибок нет"}; кольцо вручную: ${e ? `повёрнуто на ${Math.round(e.dev)}° (${e.state})` : "не подогнано"} — ${good ? "верно" : "НЕВЕРНО: " + sev2.map((i) => i.title).join("; ")}`);
     good || (falseAlarm += 100);
   }
+  // Незамкнутый угол: в верной сцене третий по длине штрих укорочен на 35% — «ребро не доходит до угла».
+  if (!only) {
+    let n = 0,
+      hit = 0;
+    const slen = (q) => q.pts.reduce((g, p, i) => (i ? g + Math.hypot(p[0] - q.pts[i - 1][0], p[1] - q.pts[i - 1][1]) : 0), 0);
+    for (const name of ["ok_two_point", "ok_three_point_down", "ok_visible", "ok_wide"])
+      for (let seed = 1; seed <= 6; seed++) {
+        const c = makeScene(name, seed);
+        if (!c) continue;
+        const k = c.strokes.map((q, i) => [slen(q), i]).sort((a, b) => b[0] - a[0])[2][1],
+          strokes = c.strokes.map((q, i) => (i === k ? { ...q, pts: q.pts.slice(0, Math.max(2, Math.round(q.pts.length * 0.65))) } : q)),
+          r = W(strokes, { ...c.opt, boxes: !1 });
+        n++;
+        r.issues.some((i) => i.kind === "open") && hit++;
+      }
+    console.log(`ребро не доходит до угла: найдено ${hit} из ${n}${hit >= 10 ? "" : " — МАЛО"}`);
+    hit >= 10 || (missed += 100);
+  }
   // Пороги: ложных тревог не больше 4%, найдено не меньше половины ошибок (часть ошибок на синтетических
   // сценах не видна и человеку: короткие рёбра, совпадения направлений).
   process.exitCode = falseAlarm > 0.04 * nOk || missed > 0.5 * nBad ? 1 : 0;
