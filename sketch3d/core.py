@@ -37,6 +37,7 @@ CUT_ABS = 10.0  # и меньше хотя бы на столько (в един
 CUT_SUPPORT = 0.6  # и если видимые рёбра среза нарисованы хотя бы на столько (доля длины)
 N_EDGE_SAMPLES = 96  # точек вдоль видимых рёбер модели для поиска улик среза
 EDGE_T = np.linspace(0.1, 0.9, 9)  # точки на каждом видимом ребре модели (без концов: у угла тушь бывает с зазором)
+FAST = os.environ.get("SK_FAST", "1") == "1"  # быстрый расчёт вершин (строение формы — один раз)
 MAX_EDGES = 24  # рёбер у формы не больше (у коробки 12, у среза угла 15, у двух срезов до 21) — постоянная длина невязки
 
 
@@ -220,6 +221,8 @@ def project(x, spec: Spec):
             if key not in E:
                 E[key] = [(p0, p1) if ka <= kb else (p1, p0), []]
             E[key][1].append(fi)
+    if len(E) < 6:
+        return None  # от формы почти ничего не осталось (второй срез отрезал всё)
     A3, B3, vis = [], [], []
     for (p0, p1), fs in E.values():
         A3.append(p0)
@@ -243,6 +246,125 @@ def project(x, spec: Spec):
     P = np.array([v[0] for v in keys.values()])
     Pv = np.array([v[1] for v in keys.values()])
     return A, B, np.array(vis), P, Pv
+
+
+class Topo:
+    """Строение формы при данных параметрах, чтобы не отсекать многогранник заново на каждом шаге подгонки:
+    вершина — пересечение трёх плоскостей (граней), ребро — пара вершин и две его грани. Пока строение не
+    меняется (срез остаётся срезом того же угла или ребра), вершины при новых параметрах — решения систем 3×3
+    сразу для всех вершин. Плоскости: 6 граней коробки (ось, сторона), затем срезы."""
+
+    def __init__(self, x, spec: Spec):
+        self.spec = spec
+        Nn, off = self.planes(x)
+        faces = polyhedron(x, spec)
+        V, vkey = [], {}
+        fverts, fplane = [], []
+        for n, poly in faces:
+            # плоскость грани
+            pi = int(np.argmin([abs(n @ (Nn[k] / np.linalg.norm(Nn[k])) - 1) + abs(Nn[k] @ poly[0] + off[k]) for k in range(len(Nn))]))
+            ids = []
+            for q in poly:
+                kk = tuple(np.round(q, 7))
+                if kk not in vkey:
+                    vkey[kk] = len(V)
+                    V.append(q)
+                ids.append(vkey[kk])
+            # повторы подряд (вырожденная грань) — убрать
+            ids = [v for i, v in enumerate(ids) if v != ids[i - 1]] if len(ids) > 1 else ids
+            if len(ids) < 3:
+                continue  # вырожденная грань (срез ровно через ребро)
+            fverts.append(ids)
+            fplane.append(pi)
+        V = np.array(V)
+        # три независимые плоскости на вершину
+        vpl = []
+        for v in V:
+            on = [k for k in range(len(Nn)) if abs(Nn[k] @ v + off[k]) < 1e-6 * max(1.0, np.linalg.norm(Nn[k]))]
+            trip = None
+            for a, b, c in itertools.combinations(on, 3):
+                M = np.array([Nn[a], Nn[b], Nn[c]])
+                if abs(np.linalg.det(M / np.linalg.norm(M, axis=1)[:, None])) > 1e-6:
+                    trip = (a, b, c)
+                    break
+            vpl.append(trip)
+        self.ok = all(t is not None for t in vpl) and len(fverts) >= 4
+        self.vpl = np.array([t if t else (0, 1, 2) for t in vpl])
+        E = {}
+        for fi, ids in enumerate(fverts):
+            for i in range(len(ids)):
+                a, b = ids[i], ids[(i + 1) % len(ids)]
+                if a == b:
+                    continue
+                key = (min(a, b), max(a, b))
+                E.setdefault(key, []).append(fi)
+        self.edges = np.array(list(E.keys())) if E else np.zeros((0, 2), int)
+        self.efaces = [fs for fs in E.values()]
+        self.fverts, self.fplane = fverts, fplane
+        self.nv = len(V)
+        # для векторного расчёта: середины граней — матрица усреднения, у ребра — две его грани
+        self.Fm = np.zeros((len(fverts), len(V)))
+        for fi, ids in enumerate(fverts):
+            self.Fm[fi, ids] = 1.0 / len(ids)
+        self.ef = np.array([(fs + fs)[:2] for fs in self.efaces]) if self.efaces else np.zeros((0, 2), int)
+        self.fplane_a = np.array(fplane, int)
+
+    def planes(self, x):
+        d = unpack(x, self.spec)[0]
+        Nn, off = [], []
+        for ax in range(3):
+            for sgn in (-1, 1):
+                n = np.zeros(3)
+                n[ax] = sgn
+                Nn.append(n)
+                off.append(-d[ax] / 2)
+        k = 11
+        for c in self.spec.cuts:
+            m = cut_params(c)
+            a, b = cut_plane(c, d, frac(x[k:k + m]))
+            Nn.append(a)
+            off.append(b)
+            k += m
+        return np.array(Nn), np.array(off)
+
+    def vertices(self, x):
+        Nn, off = self.planes(x)
+        M = Nn[self.vpl]  # V×3×3
+        rhs = -off[self.vpl]  # V×3
+        return np.linalg.solve(M, rhs[..., None])[..., 0]
+
+    def project(self, x):
+        """То же, что project(), но быстро: A, B, видимость рёбер, вершины на картинке и их видимость."""
+        d, R, t, f, p = unpack(x, self.spec)
+        try:
+            V = self.vertices(x)
+        except np.linalg.LinAlgError:
+            return None
+        Nn, _ = self.planes(x)
+        Vc = V @ R.T + t
+        if (Vc[:, 2] <= 1e-6).any():
+            return None
+        P = p + f * Vc[:, :2] / Vc[:, 2:3]
+        n = Nn[self.fplane_a]
+        nc = (n / np.linalg.norm(n, axis=1)[:, None]) @ R.T
+        vis_f = (nc * -(self.Fm @ Vc)).sum(1) > 0
+        vis = vis_f[self.ef].any(1)
+        A, B = P[self.edges[:, 0]], P[self.edges[:, 1]]
+        Pv = np.zeros(self.nv, bool)
+        Pv[self.edges[vis].ravel()] = True
+        return A, B, vis, P, Pv
+
+    def matches(self, x, tol=1e-6) -> bool:
+        """Строение то же, что при точном отсечении (иначе — построить заново)."""
+        try:
+            V = self.vertices(x)
+        except np.linalg.LinAlgError:
+            return False
+        faces = polyhedron(x, self.spec)
+        W = np.unique(np.round(np.vstack([poly for n, poly in faces]), 6), axis=0)
+        if len(W) != self.nv:
+            return False
+        return bool(np.abs(np.sort(np.round(V, 6), axis=0) - np.sort(W, axis=0)).max() < 1e-4)
 
 
 # ---------- невязки ----------
@@ -303,17 +425,19 @@ class Fit:
         self.n_res = MAX_EDGES * len(EDGE_T) + len(self.drawn) + 3
 
     def residuals(self, x):
-        pr = project(x, self.spec)
+        if getattr(self, "topo", None) is None:
+            self.topo = Topo(x, self.spec) if FAST else None
+        pr = self.topo.project(x) if self.topo is not None and self.topo.ok else project(x, self.spec)
         if pr is None:
             return np.full(self.n_res, 50.0)
         A, B, vis, _, _ = pr
         # поровну точек на каждое видимое ребро (как часть ребра, а не доля общей длины: иначе при изменении
         # размеров точки скачком перебегают между рёбрами, и подгонка не понимает, куда двигаться)
         r1 = np.zeros(MAX_EDGES * len(EDGE_T))
-        for k in range(min(len(A), MAX_EDGES)):
-            if vis[k]:
-                q = A[k] + (B[k] - A[k]) * EDGE_T[:, None]
-                r1[k * len(EDGE_T):(k + 1) * len(EDGE_T)] = self.w_model * np.minimum(sample_dt(self.D.dt, q) / self.s, self.cap)
+        ne = min(len(A), MAX_EDGES)
+        Q = A[:ne, None, :] + (B[:ne] - A[:ne])[:, None, :] * EDGE_T[None, :, None]
+        v = np.minimum(sample_dt(self.D.dt, Q.reshape(-1, 2)) / self.s, self.cap).reshape(ne, -1) * vis[:ne, None]
+        r1[: ne * len(EDGE_T)] = self.w_model * v.ravel()
         r2 = np.minimum(seg_dist(self.drawn, A, B).min(1) / self.s, self.cap) * self.w_drawn if len(self.drawn) else np.zeros(0)
         f = np.exp(x[8])
         pri = [0.3 * (x[9] - self.p0[0]) / self.D.size, 0.3 * (x[10] - self.p0[1]) / self.D.size, 0.5 * np.log(f / (1.5 * self.D.size))]
@@ -325,6 +449,7 @@ class Fit:
 
     def run(self, x0, stages=((5, 6, 7, 0, 1), None), nfev=300):
         x = x0.copy()
+        self.topo = Topo(x, self.spec) if FAST else None
         for free in stages:
             idx = np.arange(self.spec.n) if free is None else np.array(free)
             if self.spec.cube:
@@ -339,6 +464,9 @@ class Fit:
             z0 = np.clip(x[idx], lo[idx] + 1e-6, hi[idx] - 1e-6)
             r = least_squares(fun, z0, bounds=(lo[idx], hi[idx]), loss="soft_l1", f_scale=1.0, diff_step=1e-3, max_nfev=nfev)
             x[idx] = r.x
+        if self.topo is not None and not self.topo.matches(x):
+            # строение сменилось по ходу подгонки (срезы пересеклись по-другому) — досчитать точно
+            self.topo = Topo(x, self.spec)
         return x, self.cost(x)
 
 
@@ -426,6 +554,14 @@ def init_from_three(D: Drawing, V, f_mul=1.0):
 
 
 def frames(D: Drawing, n_hyp: int = 4000, top: int = 6, seed: int = 1):
+    key = (n_hyp, top, seed)
+    cache = D.__dict__.setdefault("_frames", {})
+    if key not in cache:
+        cache[key] = _frames(D, n_hyp, top, seed)
+    return cache[key]
+
+
+def _frames(D: Drawing, n_hyp: int = 4000, top: int = 6, seed: int = 1):
     """Тройки перпендикулярных направлений рёбер (поворот и фокус камеры), которым подчиняется больше всего
     длины нарисованных линий. Устойчиво к лишним линиям (рёбрам среза): они не тянут ответ, а просто не
     попадают в подсчёт. Пара линий → точка схода; две точки при центре взгляда p → фокус и третья точка."""
@@ -715,12 +851,12 @@ def _cands_job(args):
     return cut_candidates(_DCACHE[path], xp, spec0, cube)
 
 
-def refine(D: Drawing, cands, top=4, wedges=3, nfev_mid=80):
-    """Лучшие кандидаты — вместе с позой и камерой (nfev_mid шагов), лучший — до конца. У клина своя квота —
-    лучший клин от каждой позы: его гипотеза оценена от позы коробки без подгонки размеров и в общем ряду
-    проигрывает незаслуженно, а сходится он дольше."""
+def refine(D: Drawing, cands, top=4, wide=12, wedges=3, nfev_mid=80):
+    """Отбор в три ступени. 1) wide лучших по подгонке одного среза (и лучший клин от каждой позы — у клина
+    своя квота: его гипотеза оценена от позы коробки без подгонки размеров) — подгонка размеров, положения,
+    камеры и среза при фиксированном повороте; 2) top лучших — всё вместе (nfev_mid шагов); 3) лучший — до конца."""
     srt = sorted(cands, key=lambda q: q[0])
-    pick = srt[:top]
+    pick = srt[:wide]
     seen_pose = set()
     for q in srt:
         if q[2].cuts and q[2].cuts[-1][0] == "wedge":
@@ -731,8 +867,15 @@ def refine(D: Drawing, cands, top=4, wedges=3, nfev_mid=80):
             pick.append(q)
             if len(seen_pose) >= wedges:
                 break
-    mid = []
+    fixed_rot = []
     for cst, x, spec in pick:
+        F = Fit(D, spec)
+        free = [0, 1, 5, 6, 7, 8, 9, 10] + list(range(11, spec.n))
+        x, cst = F.run(x, stages=(free,), nfev=20)
+        fixed_rot.append((cst, x, spec))
+    fixed_rot.sort(key=lambda q: q[0])
+    mid = []
+    for cst, x, spec in fixed_rot[:top]:
         F = Fit(D, spec)
         x, cst = F.run(x, stages=(None,), nfev=nfev_mid)
         mid.append((cst, x, spec))
@@ -765,15 +908,17 @@ def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses
         # и во сколько раз, и на сколько: мелкое улучшение уже хорошо объяснённого рисунка — не повод для среза
         return new < CUT_GAIN * old and old - new > CUT_ABS
 
-    if not gains(cst, cost0) or cut_support(D, x, spec) < CUT_SUPPORT:
-        return None
-    cur = (x, cst, spec)
-    for _ in range(max_cuts - 1):
-        x, cst, spec = refine(D, cut_candidates(D, cur[0], cur[2], cube), top=3)
-        if not gains(cst, cur[1]) or cut_support(D, x, spec) < CUT_SUPPORT:
-            break
-        cur = (x, cst, spec)
-    return cur
+    one = (x, cst, spec)
+    one_ok = gains(cst, cost0) and cut_support(D, x, spec) >= CUT_SUPPORT
+    if max_cuts < 2:
+        return one if one_ok else None
+    # второй срез ищется всегда: у формы с двумя срезами первый в одиночку часто не даёт нужного выигрыша
+    # (второй остаётся необъяснённым); пара принимается, если вместе — намного лучше коробки (и одного среза)
+    x2, c2, s2 = refine(D, cut_candidates(D, x, spec, cube), top=3, wide=8)
+    two_ok = gains(c2, cst if one_ok else cost0) and cut_support(D, x2, s2) >= CUT_SUPPORT
+    if two_ok:
+        return (x2, c2, s2)
+    return one if one_ok else None
 
 
 def framed_poses(D: Drawing, cube: bool):
