@@ -4265,70 +4265,73 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       if (onH.length === 1) {
         let H1 = onH[0],
           angTo = (i, P) => (Math.asin(Math.min(1, sinTo(L[i], P.hv))) * 180) / Math.PI,
-          cand = lines
-            .filter(
-              (l) =>
-                l.state !== "short" &&
-                L[l.id].use &&
-                !L[l.id].curve &&
-                L[l.id].len >= 0.08 * diag &&
-                !isVertIds([l.id]) &&
-                // только линии без своей точки: направление, которое сходится вне горизонта (куб, повёрнутый
-                // как угодно), — не «недостающее», у него точка есть
-                l.state === "free" &&
-                // линии своих направлений (к первой точке и вертикали) — их ошибки, а не третье направление
-                angTo(l.id, H1) >= 12 &&
-                angTo(l.id, vert) >= 12,
-            )
-            .map((l) => l.id);
-        // третье направление того же предмета: у него есть и рёбра к первой точке, и вертикали (посторонние
-        // штрихи с другого конца листа точку не задают); на предмет — хотя бы две такие линии
-        let own = new Set(H1.ids.map((i) => compOf[i]).filter((c) => vert.ids.some((j) => compOf[j] === c)));
-        cand = cand.filter((i) => own.has(compOf[i]) && cand.filter((j) => compOf[j] === compOf[i]).length >= 2);
-        if (distinct(cand) >= 2) {
-          let h = res.horizon.hn,
-            ptv = (th) => (Math.abs(th) >= Math.PI / 2 - 1e-9 ? [u[0], u[1], 0] : [nDown[0] * h + u[0] * Math.tan(th), nDown[1] * h + u[1] * Math.tan(th), 1]),
-            ev = (v) => {
-              let c = 0,
-                inl = 0;
+          // линии третьего направления: без своей точки (направление, которое сходится вне горизонта, — куб,
+          // повёрнутый как угодно, — не «недостающее»), не к первой точке и не вертикали (у тех — свои ошибки)
+          dirOk = (l) => !L[l.id].curve && !isVertIds([l.id]) && angTo(l.id, H1) >= 12 && angTo(l.id, vert) >= 12,
+          // третье направление того же предмета: у него есть и рёбра к первой точке, и вертикали (посторонние
+          // штрихи с другого конца листа точку не задают)
+          own = new Set(H1.ids.map((i) => compOf[i]).filter((c) => vert.ids.some((j) => compOf[j] === c))),
+          long = lines.filter((l) => l.state === "free" && L[l.id].use && L[l.id].len >= 0.08 * diag && dirOk(l) && own.has(compOf[l.id])).map((l) => l.id),
+          longOk = long.filter((i) => long.filter((j) => compOf[j] === compOf[i]).length >= 2);
+        if (distinct(longOk) >= 2) {
+          // и короткие рёбра того же направления (торец длинной коробки): их тоже проверяем
+          let comps = new Set(longOk.map((i) => compOf[i])),
+            cand = lines
+              .filter((l) => (l.state === "free" || l.state === "short") && l.len >= 0.025 * diag && dirOk(l) && comps.has(compOf[l.id]))
+              .map((l) => l.id),
+            h = res.horizon.hn,
+            // где на горизонте может быть точка: прямой угол с первой точкой при разумном объективе. Если середина
+            // рисунка — точка взгляда, то t1·t3 = −f² (t — вдоль горизонта от середины): точка — по другую
+            // сторону, при f от 0,5 до 5 размеров рисунка
+            t1 = H1.pt ? ((H1.pt[0] - c0[0]) * u[0] + (H1.pt[1] - c0[1]) * u[1]) / sc : null,
+            D2 = (diag / sc) ** 2,
+            allowed = (t) => t1 === null || Math.abs(t1) < 1e-9 || (t * t1 < 0 && Math.abs(t) >= (0.25 * D2) / Math.abs(t1) && Math.abs(t) <= (25 * D2) / Math.abs(t1)),
+            ptv = (t) => [nDown[0] * h + u[0] * t, nDown[1] * h + u[1] * t, 1],
+            // поправка всех рёбер направления наименьшая: устойчивое среднее (ребро дальше четырёх допусков на
+            // точку не влияет — одно грубо неверное ребро её не тянет)
+            ev = (t) => {
+              let v = ptv(t),
+                c = 0;
               for (let i of cand) {
                 let r = sinTo(L[i], v) / L[i].sTau;
-                (c += L[i].len * Math.min(r * r, 16)), r <= 1 && (inl += L[i].len);
+                c += L[i].len * Math.min(r * r, 16);
               }
-              return { c, inl, v };
+              return { c, t, v };
             },
-            // точка, в которую идёт больше всего этих линий (по длине); при равенстве — та, от которой остальные
-            // отклоняются меньше (линии дальше четырёх допусков на выбор не влияют)
-            better = (a, b) => a.inl > b.inl + 1e-6 || (Math.abs(a.inl - b.inl) <= 1e-6 && a.c < b.c),
-            best = ev(ptv(Math.PI / 2)),
-            bi = -1;
-          for (let k = 0; k <= 720; k++) {
-            let e = ev(ptv(((k - 360) / 360) * (Math.PI / 2) * 0.9995));
-            better(e, best) && ((best = e), (bi = k));
+            best = null;
+          for (let k = -720; k <= 720; k++) {
+            let t = Math.tan((k / 720) * (Math.PI / 2) * 0.9995);
+            if (!allowed(t)) continue;
+            let e = ev(t);
+            (!best || e.c < best.c) && (best = e);
           }
-          if (bi >= 0)
-            for (let k = -20; k <= 20; k++) {
-              let e = ev(ptv(((bi - 360 + k / 20) / 360) * (Math.PI / 2) * 0.9995));
-              better(e, best) && (best = e);
+          if (best) {
+            for (let step of [0.01, 0.002])
+              for (let k = -10; k <= 10; k++) {
+                let th = Math.atan(best.t) + k * step;
+                if (Math.abs(th) >= Math.PI / 2) continue;
+                let t = Math.tan(th);
+                if (!allowed(t)) continue;
+                let e = ev(t);
+                e.c < best.c && (best = e);
+              }
+            let v = best.v,
+              X = v[0] * sc + c0[0],
+              Y = v[1] * sc + c0[1],
+              ids = cand.filter((i) => sinTo(L[i], v) <= L[i].sTau),
+              k = res.vps.length;
+            implied = { k, cand };
+            vps.push({ v, ids, comps: new Set(ids.map((i) => compOf[i])) });
+            res.vps.push({ k, pt: [X, Y], dir: null, hv: v, n: ids.length, len: ids.reduce((g, i) => g + L[i].len, 0), ids: ids.slice(), kind: "hor", onH: !0, implied: !0, of: cand.length });
+            for (let i of cand) {
+              let l = lines[i],
+                s2 = sinTo(L[i], v);
+              Object.assign(l, { vp: k, r: s2 / L[i].sTau, ang: (Math.asin(s2) * 180) / Math.PI, fam3: !0 });
+              l.state = l.r <= 1 ? "ok" : "free";
             }
-          let v = best.v,
-            [x, y, w] = v,
-            X = x * sc + c0[0] * w,
-            Y = y * sc + c0[1] * w,
-            fin = Math.abs(w) > 1e-12 && Math.hypot(X / w - c0[0], Y / w - c0[1]) < far,
-            ids = cand.filter((i) => sinTo(L[i], v) <= L[i].sTau),
-            k = res.vps.length;
-          implied = { k, cand };
-          vps.push({ v, ids, comps: new Set(ids.map((i) => compOf[i])) });
-          res.vps.push({ k, pt: fin ? [X / w, Y / w] : null, dir: fin ? null : bt([x, y]), hv: v, n: ids.length, len: ids.reduce((g, i) => g + L[i].len, 0), ids: ids.slice(), kind: "hor", onH: !0, implied: !0 });
-          for (let i of cand) {
-            let l = lines[i],
-              s2 = sinTo(L[i], v);
-            Object.assign(l, { vp: k, r: s2 / L[i].sTau, ang: (Math.asin(s2) * 180) / Math.PI, fam3: !0 });
-            l.state = l.r <= 1 ? "ok" : "free";
+            // точки вне горизонта больше не нужны: их линии — к одной из трёх точек
+            for (let P of res.vps) P.kind === "off" && (P.dropAll = !0);
           }
-          // точки вне горизонта больше не нужны: их линии — к одной из трёх точек
-          for (let P of res.vps) P.kind === "off" && (P.dropAll = !0);
         }
       }
     }
@@ -4391,6 +4394,29 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
         }
       }
     }
+    // Как надо для рёбер третьего направления — согласованно, а не каждое вокруг своего конца (иначе одно ребро
+    // держится за ближний угол, другое за дальний, и вместе они не складываются в коробку): все — от угла ближней
+    // грани (конец дальше от точки схода) к точке схода; дальний угол — там, где этот луч пересекает вертикаль,
+    // на которой он нарисован (вертикали проверены отдельно).
+    let fam3Fix = (l, P) => {
+      let [piv, oth] = Math.hypot(l.a[0] - P.pt[0], l.a[1] - P.pt[1]) >= Math.hypot(l.b[0] - P.pt[0], l.b[1] - P.pt[1]) ? [l.a, l.b] : [l.b, l.a],
+        dir = bt([P.pt[0] - piv[0], P.pt[1] - piv[1]]),
+        len = l.len,
+        best = null;
+      for (let m of lines) {
+        if (m.id === l.id || !isVertIds([m.id]) || (m.state !== "ok" && m.state !== "err" && m.state !== "warn")) continue;
+        let e = Math.min(Math.hypot(m.a[0] - oth[0], m.a[1] - oth[1]), Math.hypot(m.b[0] - oth[0], m.b[1] - oth[1]));
+        if (e > 0.06 * diag || (best && e >= best.e)) continue;
+        // пересечение луча piv + s·dir с прямой вертикали
+        let w = [m.b[0] - m.a[0], m.b[1] - m.a[1]],
+          den = dir[0] * w[1] - dir[1] * w[0];
+        if (Math.abs(den) < 1e-9) continue;
+        let s2 = ((m.a[0] - piv[0]) * w[1] - (m.a[1] - piv[1]) * w[0]) / den;
+        s2 > 0.3 * l.len && s2 < 2.5 * l.len && (best = { e, s: s2 });
+      }
+      best && (len = best.s);
+      return { p: piv, q: [piv[0] + dir[0] * len, piv[1] + dir[1] * len] };
+    };
     // линии мимо точки схода
     let ends = L.filter((l) => l.use).flatMap((l) => [
         { p: l.a, i: l.id },
@@ -4402,7 +4428,7 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
       let P = res.vps[l.vp];
       // в режиме трёх точек у линий третьего направления (и снятых с точки вне горизонта) другой точки нет:
       // они проверяются по ближайшей из трёх и при большем повороте
-      if (l.ang > (l.fam3 ? 30 : 10)) continue;
+      if (l.ang > (l.fam3 ? 60 : 10)) continue;
       // другое объяснение: линия вместе с соседней линией своего предмета сходится в точку на горизонте —
       // значит, у них своё направление (соседняя линия лишь случайно попала в чужую точку схода)
       // (только когда доводов мало: у предмета в этой точке схода не больше двух линий)
@@ -4419,6 +4445,10 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
         if (alt) continue;
       }
       l.state = l.r > 1.6 ? "err" : "warn";
+      if (l.fam3 && P.pt) {
+        l.fix = fam3Fix(l, P);
+        continue;
+      }
       // поворачиваем вокруг конца, который держится за остальной рисунок (угол)
       let [piv, oth] = nearEnd(l.a, l.id) <= nearEnd(l.b, l.id) ? [l.a, l.b] : [l.b, l.a],
         dir = P.pt ? bt([P.pt[0] - piv[0], P.pt[1] - piv[1]]) : P.dir;
@@ -4632,7 +4662,8 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
         lines: [...new Set(openEnds.map((o) => o.line))],
       });
     let errs = lines.filter((l) => l.state === "err"),
-      errMiss = errs.filter((l) => !l.strict),
+      errFam3 = errs.filter((l) => l.fam3),
+      errMiss = errs.filter((l) => !l.strict && !l.fam3),
       errOut = errs.filter((l) => l.strict),
       warns = lines.filter((l) => l.state === "warn");
     errOut.length &&
@@ -4646,6 +4677,21 @@ body[data-tab="scene"] .check-only, body[data-tab="scene"] #help, body[data-tab=
         text: "Проверка по трём точкам схода: две на горизонте и вертикали. Эти линии сходятся в свою, лишнюю точку — их наклон не согласован с остальным рисунком. Пунктир показывает, как линия шла бы в ближайшую из трёх точек. Если это задуманная наклонная деталь (скос, рукоять, крыша), выключи кнопку «3 точки схода».",
         lines: errOut.map((l) => l.id),
       });
+    if (errFam3.length && implied) {
+      let P = res.vps[implied.k],
+        n = P ? P.of : errFam3.length;
+      res.issues.unshift({
+        sev: 2,
+        kind: "fam3",
+        title: `Рёбра вглубь не сходятся в одну точку схода`,
+        text:
+          `У параллельных рёбер, уходящих вглубь, одна точка схода на горизонте — третья, кроме точки рёбер вправо и вертикалей. ` +
+          `Здесь ${n} ${plural(n, "ребро", "ребра", "рёбер")} этого направления идут вразнобой. ТС ${implied.k + 1} поставлена на горизонт так, чтобы поправка была наименьшей ` +
+          `(и чтобы углы коробки могли быть прямыми). Пунктир — как провести красные рёбра: от углов ближней грани в эту точку; дальний угол — там, где пунктир пересекает вертикаль.`,
+        lines: errFam3.map((l) => l.id),
+        vps: [implied.k],
+      });
+    }
     errMiss.length &&
       res.issues.unshift({
         sev: 2,

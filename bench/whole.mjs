@@ -304,9 +304,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const { analyzeImage } = await import("./wholeimg.mjs"),
       { r } = analyzeImage(new URL("./real/table_box.png", import.meta.url).pathname),
       implied = r.vps.find((P) => P.implied),
-      free = r.lines.filter((l) => l.state === "free").length,
+      // (обрывки до 40 px у углов — не рёбра)
+      free = r.lines.filter((l) => l.state === "free" && l.len >= 40).length,
+      fam3 = r.issues.find((i) => i.kind === "fam3"),
       errs = r.lines.filter((l) => l.state === "err").length,
-      good = !!implied && free === 0 && errs >= 2 && r.vps.length === 3;
+      good = !!implied && free === 0 && errs >= 2 && r.vps.length === 3 && !!fam3 &&
+        // как надо — согласованно: все поправки рёбер вглубь начинаются у ближних углов (дальше от точки схода)
+        r.lines.filter((l) => l.fam3 && l.fix).every((l) => {
+          const P = implied.pt, d = (p) => Math.hypot(p[0] - P[0], p[1] - P[1]);
+          return d(l.fix.p) >= Math.max(d(l.a), d(l.b)) - 1;
+        });
     console.log(`длинная коробка, рёбра вглубь не сходятся: точек ${r.vps.length}${implied ? " (третья — по рёбрам вглубь)" : ""}, не с чем сравнить ${free}, ошибок ${errs} — ${good ? "верно" : "НЕВЕРНО"}`);
     good || (falseAlarm += 100);
   }
