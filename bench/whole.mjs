@@ -297,6 +297,19 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`набросок пистолета: линий ${r.lines.length}, сходятся ${r.stats.ok}, ошибок ${sev2.length}; по трём точкам: точек ${r3.vps.length}, ${sev2s.map((i) => i.title).join("; ") || "ошибок нет"}; кольцо вручную: ${e ? `повёрнуто на ${Math.round(e.dev)}° (${e.state})` : "не подогнано"} — ${good ? "верно" : "НЕВЕРНО: " + sev2.map((i) => i.title).join("; ")}`);
     good || (falseAlarm += 100);
   }
+  // Длинная коробка автора (bench/real/table_box.png — линии сняты со скриншота): на горизонте одна точка схода,
+  // а четыре ребра вглубь друг с другом не сходятся. Раньше они оставались «не с чем сравнить»; по трём
+  // точкам схода у них должна быть своя точка на горизонте — по ней непарные рёбра отмечаются ошибкой.
+  if (!only) {
+    const { analyzeImage } = await import("./wholeimg.mjs"),
+      { r } = analyzeImage(new URL("./real/table_box.png", import.meta.url).pathname),
+      implied = r.vps.find((P) => P.implied),
+      free = r.lines.filter((l) => l.state === "free").length,
+      errs = r.lines.filter((l) => l.state === "err").length,
+      good = !!implied && free === 0 && errs >= 2 && r.vps.length === 3;
+    console.log(`длинная коробка, рёбра вглубь не сходятся: точек ${r.vps.length}${implied ? " (третья — по рёбрам вглубь)" : ""}, не с чем сравнить ${free}, ошибок ${errs} — ${good ? "верно" : "НЕВЕРНО"}`);
+    good || (falseAlarm += 100);
+  }
   // Незамкнутый угол: в верной сцене третий по длине штрих укорочен на 35% — «ребро не доходит до угла».
   if (!only) {
     let n = 0,

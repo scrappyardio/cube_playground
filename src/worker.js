@@ -3669,6 +3669,83 @@
     // точку вне горизонта (наклонное направление, точка далеко ниже / выше горизонта; вертикали одной коробки,
     // сгруппированные отдельно, остаются вертикалями),
     // своей точкой не объясняются: их линии — ошибка «не идёт ни в одну из трёх точек схода».
+    // Недостающая точка схода. В сцене (горизонт и вертикали) направлений три: два на горизонте и вертикали.
+    // Если на горизонте нашлась только одна точка, а рёбра третьего направления (вглубь) не сходятся друг с
+    // другом, своей точки у них нет — и раньше они оставались «не с чем сравнить». Но где-то на горизонте она
+    // должна быть: берём точку, в которую идёт больше всего этих рёбер (по длине), и остальные проверяем по ней.
+    let implied = null;
+    if (opt.strict3 !== !1 && res.horizon && res.horizon.defined && vert) {
+      let onH = res.vps.filter((P) => P.kind === "hor" && P.onH);
+      if (onH.length === 1) {
+        let H1 = onH[0],
+          angTo = (i, P) => (Math.asin(Math.min(1, sinTo(L[i], P.hv))) * 180) / Math.PI,
+          cand = lines
+            .filter(
+              (l) =>
+                l.state !== "short" &&
+                L[l.id].use &&
+                !L[l.id].curve &&
+                L[l.id].len >= 0.08 * diag &&
+                !isVertIds([l.id]) &&
+                // только линии без своей точки: направление, которое сходится вне горизонта (куб, повёрнутый
+                // как угодно), — не «недостающее», у него точка есть
+                l.state === "free" &&
+                // линии своих направлений (к первой точке и вертикали) — их ошибки, а не третье направление
+                angTo(l.id, H1) >= 12 &&
+                angTo(l.id, vert) >= 12,
+            )
+            .map((l) => l.id);
+        // третье направление того же предмета: у него есть и рёбра к первой точке, и вертикали (посторонние
+        // штрихи с другого конца листа точку не задают); на предмет — хотя бы две такие линии
+        let own = new Set(H1.ids.map((i) => compOf[i]).filter((c) => vert.ids.some((j) => compOf[j] === c)));
+        cand = cand.filter((i) => own.has(compOf[i]) && cand.filter((j) => compOf[j] === compOf[i]).length >= 2);
+        if (distinct(cand) >= 2) {
+          let h = res.horizon.hn,
+            ptv = (th) => (Math.abs(th) >= Math.PI / 2 - 1e-9 ? [u[0], u[1], 0] : [nDown[0] * h + u[0] * Math.tan(th), nDown[1] * h + u[1] * Math.tan(th), 1]),
+            ev = (v) => {
+              let c = 0,
+                inl = 0;
+              for (let i of cand) {
+                let r = sinTo(L[i], v) / L[i].sTau;
+                (c += L[i].len * Math.min(r * r, 16)), r <= 1 && (inl += L[i].len);
+              }
+              return { c, inl, v };
+            },
+            // точка, в которую идёт больше всего этих линий (по длине); при равенстве — та, от которой остальные
+            // отклоняются меньше (линии дальше четырёх допусков на выбор не влияют)
+            better = (a, b) => a.inl > b.inl + 1e-6 || (Math.abs(a.inl - b.inl) <= 1e-6 && a.c < b.c),
+            best = ev(ptv(Math.PI / 2)),
+            bi = -1;
+          for (let k = 0; k <= 720; k++) {
+            let e = ev(ptv(((k - 360) / 360) * (Math.PI / 2) * 0.9995));
+            better(e, best) && ((best = e), (bi = k));
+          }
+          if (bi >= 0)
+            for (let k = -20; k <= 20; k++) {
+              let e = ev(ptv(((bi - 360 + k / 20) / 360) * (Math.PI / 2) * 0.9995));
+              better(e, best) && (best = e);
+            }
+          let v = best.v,
+            [x, y, w] = v,
+            X = x * sc + c0[0] * w,
+            Y = y * sc + c0[1] * w,
+            fin = Math.abs(w) > 1e-12 && Math.hypot(X / w - c0[0], Y / w - c0[1]) < far,
+            ids = cand.filter((i) => sinTo(L[i], v) <= L[i].sTau),
+            k = res.vps.length;
+          implied = { k, cand };
+          vps.push({ v, ids, comps: new Set(ids.map((i) => compOf[i])) });
+          res.vps.push({ k, pt: fin ? [X / w, Y / w] : null, dir: fin ? null : bt([x, y]), hv: v, n: ids.length, len: ids.reduce((g, i) => g + L[i].len, 0), ids: ids.slice(), kind: "hor", onH: !0, implied: !0 });
+          for (let i of cand) {
+            let l = lines[i],
+              s2 = sinTo(L[i], v);
+            Object.assign(l, { vp: k, r: s2 / L[i].sTau, ang: (Math.asin(s2) * 180) / Math.PI, fam3: !0 });
+            l.state = l.r <= 1 ? "ok" : "free";
+          }
+          // точки вне горизонта больше не нужны: их линии — к одной из трёх точек
+          for (let P of res.vps) P.kind === "off" && (P.dropAll = !0);
+        }
+      }
+    }
     let strictErr = [];
     if (opt.strict3 !== !1 && res.vps.length) {
       // точка чуть в стороне от горизонта — неточность руки (заметка), её линии остаются при ней
@@ -3691,7 +3768,7 @@
         ),
         drop = new Set(
           res.vps
-            .filter((P) => (scene ? (P.kind === "incl" && !nearFront(P)) || (P.kind === "off" && P.offFar && isHeavy(P)) : !top3.has(P.k) && P.kind !== "vert" && P.kind !== "vert2"))
+            .filter((P) => (scene ? (P.kind === "incl" && !nearFront(P)) || (P.kind === "off" && ((P.offFar && isHeavy(P)) || P.dropAll)) : !top3.has(P.k) && P.kind !== "vert" && P.kind !== "vert2"))
             .map((P) => P.k),
         ),
         heavy = new Set([...drop].filter((k) => isHeavy(res.vps[k])));
@@ -3723,6 +3800,8 @@
           }
           if (wasHeavy) (l.state = "err"), (l.strict = !0), strictErr.push(l);
           else (l.state === "ok" || wasDropped) && (l.state = "free");
+          // линии точки вне горизонта, снятой ради недостающей точки, проверяются по трём точкам
+          wasDropped && implied && res.vps[was] && res.vps[was].dropAll && (l.fam3 = !0);
         }
       }
     }
@@ -3735,12 +3814,14 @@
     for (let l of lines) {
       if (l.state !== "free" || l.vp < 0) continue;
       let P = res.vps[l.vp];
-      if (l.ang > 10) continue;
+      // в режиме трёх точек у линий третьего направления (и снятых с точки вне горизонта) другой точки нет:
+      // они проверяются по ближайшей из трёх и при большем повороте
+      if (l.ang > (l.fam3 ? 30 : 10)) continue;
       // другое объяснение: линия вместе с соседней линией своего предмета сходится в точку на горизонте —
       // значит, у них своё направление (соседняя линия лишь случайно попала в чужую точку схода)
       // (только когда доводов мало: у предмета в этой точке схода не больше двух линий)
       let mine = P.ids.filter((i) => i !== l.id && compOf[i] === compOf[l.id]);
-      if (res.horizon && res.horizon.defined && !isVertIds([l.id]) && mine.length <= 2) {
+      if (!l.fam3 && res.horizon && res.horizon.defined && !isVertIds([l.id]) && mine.length <= 2) {
         let alt = L.some(
           (m2) =>
             mine.includes(m2.id) &&
@@ -4476,7 +4557,9 @@
       ks.sort((x, y) => fam.get(y).reduce((g, i) => g + Ls[i].len, 0) - fam.get(x).reduce((g, i) => g + Ls[i].len, 0));
       ks = ks.slice(0, 3);
       // точки схода — заново по рёбрам самой коробки: общая точка рисунка тянется линиями других предметов
-      cands.push({ Ls, all, groups: ks.map((k) => fam.get(k)), V0: ks.map((k) => boxVpOf(Ls, fam.get(k))), vps: ks, fit3: !1, area: null });
+      // у недостающей точки (рёбра направления не сходятся) — она сама: по разбегающимся рёбрам точку не найти
+      let V0 = ks.map((k) => (res.vps[k] && res.vps[k].implied ? { pt: res.vps[k].pt, dir: res.vps[k].dir } : boxVpOf(Ls, fam.get(k))));
+      cands.push({ Ls, all, groups: ks.map((k) => fam.get(k)), V0, vps: ks, fit3: !1, area: null });
     }
     // режим кубов: ровно три точки схода на предмет, штрихи ребра сшиты (для предметов, которые обычный путь не взял)
     if (opt.cubes)
