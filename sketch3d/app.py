@@ -37,7 +37,8 @@ def run(payload: dict) -> dict:
     try:
         t0 = time.time()
         cube = bool(payload.get("cube"))
-        r = analyze(path, cube_intent=cube)
+        strict = payload.get("strict") if payload.get("strict") in ("clean", "sketch") else None
+        r = analyze(path, cube_intent=cube, strict=strict)
         res = {"result": r, "issues": explain_sheet(r, cube_intent=cube), "sec": None}
         if payload.get("view") and "A" in r:
             try:

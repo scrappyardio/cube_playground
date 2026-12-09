@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import itertools
 import os
 import sys
@@ -30,7 +31,11 @@ sys.path.insert(0, os.path.join(HERE, "proto"))
 from sketchcheck.boxes import _sin_to, _vp_fit  # noqa: E402
 from sketchcheck.lines import detect_lines  # noqa: E402
 
-ANG_BAD = 3.2  # линия повёрнута относительно ребра модели больше чем на столько — неверна (у длинных линий)
+OVERSHOOT = float(os.environ.get("SK_OVERSHOOT", "0.06"))  # допустимый вынос линии за угол, доля размера рисунка
+ANG_MIN_OFF = float(os.environ.get("SK_ANG_OFF", "0.75"))  # …и конец ушёл хотя бы на столько допусков
+TOL_MIN = float(os.environ.get("SK_TOL_MIN", "0.02"))  # допуск «линия в стороне» не меньше этой доли рисунка…
+TOL_NOISE = float(os.environ.get("SK_TOL_NOISE", "4"))  # …и не меньше стольких медианных отклонений его линий
+ANG_BAD = float(os.environ.get("SK_ANG_BAD", "4"))  # линия повёрнута относительно ребра модели больше чем на столько — неверна (у длинных линий)
 CUBE_COST = 20.0  # во сколько раз хуже объясняет рисунок модель «куб», чем «брусок», — тогда это не куб
 NC_RATIO, NC_GAIN, NC_GAIN_STRONG = 1.25, 10.0, 60.0  # «не куб» у наброска: вытянут на 25% и брусок лучше на 10, или на 12% и лучше на 60
 CUT_GAIN = 0.7  # срез принимается, если невязка с ним не больше этой доли невязки без него
@@ -56,11 +61,85 @@ class Drawing:
     raw: list = None  # все найденные линии, и короткие (для деления листа на предметы)
 
 
+CLEAN = os.environ.get("SK_CLEAN", "0") == "1"
+DASHES = os.environ.get("SK_DASHES", "1") == "1"  # сшивать пунктир в линии  # очистка наброска нейросетью перед распознаванием (cleanup.py)
+
+
+def _cleaned(path: str) -> str:
+    """Картинка, очищенная сетью, — во временный файл рядом с кэшем (одна на путь)."""
+    import tempfile
+
+    from sketch3d.cleanup import clean
+
+    sc = float(os.environ.get("SK_CLEAN_SCALE", "1"))
+    key = hashlib.md5(open(path, "rb").read()).hexdigest()
+    out = os.path.join(tempfile.gettempdir(), f"sk_clean_{key}{'' if sc == 1 else f'_s{sc:g}'}.png")
+    if not os.path.exists(out):
+        g = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+        cv2.imwrite(out, clean(g, scale=sc))
+    return out
+
+
+def join_dashes(lines: list, size: float) -> list:
+    """Пунктир — россыпь коротких кусков на одной прямой: каждый короче порога и отбрасывался, и невидимое ребро
+    терялось. Куски короче 6% рисунка, лежащие на одной прямой (поворот до 4°, в сторону до 0,8%) с промежутками
+    до 5% рисунка, сшиваются в одну линию, если их хотя бы три."""
+    short = [l for l in lines if l["len"] < 0.06 * size]
+    used = set()
+    out = []
+    order = sorted(range(len(short)), key=lambda i: -short[i]["len"])
+    for i in order:
+        if i in used:
+            continue
+        chain = [i]
+        u = short[i]["d"] / (np.linalg.norm(short[i]["d"]) + 1e-12)
+        c0 = (short[i]["a"] + short[i]["b"]) / 2
+        grew = True
+        while grew:
+            grew = False
+            # прямая цепочки — по всем её концам
+            Q = np.array([p for k in chain for p in (short[k]["a"], short[k]["b"])])
+            c0 = Q.mean(0)
+            if len(chain) > 1:
+                _, _, vt = np.linalg.svd(Q - c0)
+                u = vt[0]
+            n = np.array([-u[1], u[0]])
+            t = (Q - c0) @ u
+            lo, hi = t.min(), t.max()
+            for j in order:
+                if j in used or j in chain:
+                    continue
+                l = short[j]
+                d = l["d"] / (np.linalg.norm(l["d"]) + 1e-12)
+                if abs(d @ u) < np.cos(np.radians(4)):
+                    continue
+                if max(abs((l["a"] - c0) @ n), abs((l["b"] - c0) @ n)) > 0.008 * size:
+                    continue
+                ta, tb = sorted(((l["a"] - c0) @ u, (l["b"] - c0) @ u))
+                if ta > hi + 0.05 * size or tb < lo - 0.05 * size:
+                    continue
+                chain.append(j)
+                grew = True
+        if len(chain) < 3:
+            continue
+        Q = np.array([p for k in chain for p in (short[k]["a"], short[k]["b"])])
+        c0 = Q.mean(0)
+        _, _, vt = np.linalg.svd(Q - c0)
+        u = vt[0]
+        t = (Q - c0) @ u
+        a, b = c0 + u * t.min(), c0 + u * t.max()
+        used.update(chain)
+        out.append({"a": a, "b": b, "len": float(np.linalg.norm(b - a)), "d": b - a, "rms": 0.0, "n": len(chain), "support": float(sum(short[k]["len"] for k in chain)), "dashed": True})
+    return out
+
+
 def load(path: str) -> Drawing:
-    det = detect_lines(path)
+    det = detect_lines(_cleaned(path) if CLEAN else path)
     ink = det["mask"]
     pts = np.array([p for l in det["lines"] for p in (l["a"], l["b"])]) if det["lines"] else np.zeros((2, 2))
     size = float(np.hypot(*np.ptp(pts, 0))) or 1.0
+    if DASHES:
+        det["lines"] = det["lines"] + join_dashes(det["lines"], size)
     lines = [l for l in det["lines"] if l["len"] >= max(12.0, 0.03 * size)]
     dt = cv2.distanceTransform((1 - ink).astype(np.uint8), cv2.DIST_L2, 3)
     return Drawing(path, lines, ink, dt, size, (pts.max(0) + pts.min(0)) / 2, ink.shape, det["lines"])
@@ -1115,45 +1194,77 @@ def _angle(v, w) -> float:
     return float(np.degrees(np.arccos(min(1.0, abs(v @ w) / (np.linalg.norm(v) * np.linalg.norm(w) + 1e-9)))))
 
 
-def bad_lines(D: Drawing, A, B):
-    """Линии, не легшие на рёбра модели: сильно в стороне или повёрнуты (у длинных линий) и заметно смещены.
-    Пороги — по стенду: у верных линий угол к ребру модели почти всегда до 2,6°, у повёрнутых — от 3,7°."""
-    tol = max(5.0, 0.025 * D.size)
-    bad = []
+# Пороги «неверной линии» (подобраны по подогнанным моделям: синтетика аккуратная и грубая, половина рисунков —
+# подбор, половина — проверка; sketch3d/tune.py). Допуск — доля размера рисунка; «в стороне» — больше a допусков;
+# «повёрнута» — угол больше th и конец ушёл больше b допусков (у линий от 12% рисунка).
+STRICTNESS = {
+    # набросок: двойные штрихи, вынос за угол, нажим — линии гуляют, ошибка должна выбиваться из этого
+    "sketch": dict(T=0.025, a=1.3, th=3.2, b=0.75),
+    # аккуратный рисунок: строже
+    "clean": dict(T=0.02, a=1.3, th=3.2, b=0.5),
+}
+STRICT = os.environ.get("SK_STRICT", "sketch")
+
+
+def _wmed(v, w) -> float:
+    o = np.argsort(v)
+    v, w = np.asarray(v, float)[o], np.asarray(w, float)[o]
+    c = np.cumsum(w)
+    return float(v[np.searchsorted(c, c[-1] / 2)])
+
+
+def bad_lines(D: Drawing, A, B, strict: str | None = None):
+    """Неверные линии. Ребро судится по согласию своих штрихов (медиана, взвешенная по длине): у наброска на
+    ребро приходится несколько штрихов, случайный разброс у них разный, а ошибка сдвигает их одинаково. Вынос за
+    угол — приём рисования, а не ошибка: рёбра модели удлиняются на OVERSHOOT размера рисунка. Короткий хвостик
+    у самого угла и склейка двух рёбер на одной прямой — не ошибки."""
+    P = STRICTNESS.get(strict or STRICT, STRICTNESS["sketch"])
+    size = D.size
+    tol0 = max(5.0, 0.025 * size)
+    tol = max(5.0, P["T"] * size)
+    u_ = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
+    corners = np.vstack([A, B])
+    A, B = A - u_ * OVERSHOOT * size, B + u_ * OVERSHOOT * size
+    by: dict = {}
     for k, l in enumerate(D.lines):
         q = np.array([l["a"] + (l["b"] - l["a"]) * u for u in np.linspace(0, 1, 11)])
         dist = seg_dist(q, A, B)
         e = int(np.argmin(dist.mean(0)))
         r = float(dist[:, e].max())
-        v, w = B[e] - A[e], l["b"] - l["a"]
-        ang = float(np.degrees(np.arccos(min(1.0, abs(v @ w) / (np.linalg.norm(v) * np.linalg.norm(w) + 1e-9)))))
-        # две разные рёбра на одной прямой (видимое и невидимое за ним) детектор склеивает в одну линию:
-        # она верна, если каждую её точку покрывает какое-нибудь ребро модели
-        # (рёбра, покрывающие её, — не меньше двух и все на одной прямой с ней: иначе это не склейка, а
-        # неверная линия, которая лишь проходит рядом с соседним ребром)
+        w = l["b"] - l["a"]
+        ang = _angle(B[e] - A[e], w)
         par = [j for j in range(len(A)) if _angle(B[j] - A[j], w) <= 1.5]
         if len(par) >= 2:
             dp = dist[:, par]
-            if dp.min(1).max() <= tol and len(set(dp.argmin(1).tolist())) >= 2:
+            if dp.min(1).max() <= tol0 and len(set(dp.argmin(1).tolist())) >= 2:
                 continue
-        if r > 1.3 * tol or (ang > ANG_BAD and l["len"] >= 0.12 * D.size and r > 0.5 * tol):
+        if l["len"] < 0.08 * size and np.min(np.linalg.norm(corners - (l["a"] + l["b"]) / 2, axis=1)) < 0.06 * size:
+            continue
+        by.setdefault(e, []).append((k, l, r, ang))
+    bad = []
+    for e, fs in by.items():
+        w = [f[1]["len"] for f in fs]
+        r, ang, ln = _wmed([f[2] for f in fs], w), _wmed([f[3] for f in fs], w), max(w)
+        if not (r > P["a"] * tol or (ang > P["th"] and ln >= 0.12 * size and r > P["b"] * tol)):
+            continue
+        for k, l, rk, ak in fs:
             ea = float(seg_dist(np.atleast_2d(l["a"]), A[e][None], B[e][None])[0, 0])
             eb = float(seg_dist(np.atleast_2d(l["b"]), A[e][None], B[e][None])[0, 0])
-            bad.append({"line": k, "off": r, "angle": ang, "edge": e, "a": l["a"].tolist(), "b": l["b"].tolist(), "off_a": ea, "off_b": eb})
+            bad.append({"line": k, "off": rk, "angle": ak, "edge": e, "a": l["a"].tolist(), "b": l["b"].tolist(), "off_a": ea, "off_b": eb, "tol": tol})
     return bad
 
 
 # ---------- разбор ----------
-def analyze(path: str, cuts: bool = True, cube_intent: bool = False) -> dict:
+def analyze(path: str, cuts: bool = True, cube_intent: bool = False, strict: str | None = None) -> dict:
     """Разбор листа. Один предмет — его разбор; несколько (у каждого своя камера: на учебном листе кубы
     рисуют с разных точек) — {"objects": [разбор каждого], ...}."""
     D = load(path)
     objs = split(D)
     if len(objs) == 1:
-        return analyze_drawing(D, cuts, cube_intent)
+        return analyze_drawing(D, cuts, cube_intent, strict)
     res = []
     for O in objs:
-        r = analyze_drawing(O, cuts, cube_intent)
+        r = analyze_drawing(O, cuts, cube_intent, strict)
         pts = np.array([p for l in O.lines for p in (l["a"], l["b"])])
         r["bbox"] = [pts.min(0).tolist(), pts.max(0).tolist()]
         res.append(r)
@@ -1165,7 +1276,7 @@ def objects_of(r: dict) -> list:
     return r["objects"] if "objects" in r else [r]
 
 
-def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False) -> dict:
+def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None) -> dict:
     """Лучшая модель (коробка или со срезом), куб или брусок; ошибки — линии, не легшие на её рёбра.
     cube_intent — на рисунке задуман куб: срезы не рассматриваются (иначе неверный угол куба можно
     «объяснить» срезом)."""
@@ -1188,7 +1299,7 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False) ->
     d, R, t, f, p = unpack(x, spec)
     A, B, vis, P, Pv = project(x, spec)
     tol = max(5.0, 0.025 * D.size)
-    bad = bad_lines(D, A, B)
+    bad = bad_lines(D, A, B, strict)
     # двусмысленность: срез принят, но и простая коробка объясняет рисунок, отметив лишь 2–4 линии —
     # это либо срез, либо неверно нарисованный угол; по одной картинке замысел не узнать
     alt = None
@@ -1196,7 +1307,7 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False) ->
         xb, cb, sb = BEST_BASE[D.path]
         prb = project(xb, sb)
         if prb is not None:
-            bb = bad_lines(D, prb[0], prb[1])
+            bb = bad_lines(D, prb[0], prb[1], strict)
             if 2 <= len(bb) <= 4:
                 alt = {"kind": "box", "bad": bb, "A": prb[0].tolist(), "B": prb[1].tolist(), "visible": prb[2].tolist()}
     missing = []
@@ -1220,7 +1331,7 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False) ->
         prc = project(xc, spec_c)
         if prc is not None:
             Ac, Bc, visc, Pc, _ = prc
-            cube = {"A": Ac.tolist(), "B": Bc.tolist(), "visible": visc.tolist(), "P": Pc.tolist(), "bad": bad_lines(D, Ac, Bc)}
+            cube = {"A": Ac.tolist(), "B": Bc.tolist(), "visible": visc.tolist(), "P": Pc.tolist(), "bad": bad_lines(D, Ac, Bc, strict)}
     out.update(
         kind=spec.kind(x),
         cuts=[list(c[:1]) + [list(v) if isinstance(v, tuple) else v for v in c[1:]] for c in spec.cuts],

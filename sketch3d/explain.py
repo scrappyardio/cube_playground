@@ -74,7 +74,7 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
             continue
         rotated = b.get("angle", 0) > 3.2
         # градация: чуть повёрнута (до 5°) или чуть в стороне (до 2 допусков) — заметка, сильнее — ошибка
-        strong = (b.get("angle", 0) >= 5.0) or (b["off"] > 2 * r.get("tol", 0.025 * size))
+        strong = (b.get("angle", 0) >= 5.0) or (b["off"] > 2 * b.get("tol", r.get("tol", 0.025 * size)))
         out.append(
             {
                 "sev": 2 if strong else 1,

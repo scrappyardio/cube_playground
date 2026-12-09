@@ -10,3 +10,4 @@ __pycache__/
 proto/.deeplsd/
 sketch3d/data/
 sketch3d/out/
+sketch3d/models/

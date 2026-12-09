@@ -64,6 +64,12 @@ def one(args):
         r = {"error": str(e)}
     o = judge(t, tr, r)
     o["sec"] = time.time() - t0
+    # подогнанные модели — для подбора порогов без новой подгонки (sketch3d/tune.py)
+    save = os.environ.get("SK_SAVE")
+    if save:
+        os.makedirs(save, exist_ok=True)
+        keep = {k: r[k] for k in ("A", "B", "visible", "drawn", "size", "P", "kind", "not_cube", "dims") if k in r}
+        json.dump(keep, open(os.path.join(save, t["file"] + ".json"), "w"))
     return o
 
 
