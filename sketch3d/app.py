@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("SK_PARALLEL", "1")  # один рисунок за раз — перебор срезов по ядрам процессора
 from sketch3d.compare_ref import compare  # noqa: E402
 from sketch3d.core import analyze  # noqa: E402
-from sketch3d.explain import explain  # noqa: E402
+from sketch3d.explain import explain_sheet  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOCK = threading.Lock()  # разбор тяжёлый: по одному
@@ -38,7 +38,7 @@ def run(payload: dict) -> dict:
         t0 = time.time()
         cube = bool(payload.get("cube"))
         r = analyze(path, cube_intent=cube)
-        res = {"result": r, "issues": explain(r, cube_intent=cube), "sec": None}
+        res = {"result": r, "issues": explain_sheet(r, cube_intent=cube), "sec": None}
         if payload.get("view") and "A" in r:
             try:
                 res["compare"] = compare(path, payload["view"], r=r)

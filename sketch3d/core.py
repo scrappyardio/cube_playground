@@ -32,6 +32,7 @@ from sketchcheck.lines import detect_lines  # noqa: E402
 
 ANG_BAD = 3.2  # линия повёрнута относительно ребра модели больше чем на столько — неверна (у длинных линий)
 CUBE_COST = 20.0  # во сколько раз хуже объясняет рисунок модель «куб», чем «брусок», — тогда это не куб
+NC_RATIO, NC_GAIN, NC_GAIN_STRONG = 1.25, 10.0, 60.0  # «не куб» у наброска: вытянут на 25% и брусок лучше на 10, или на 12% и лучше на 60
 CUT_GAIN = 0.7  # срез принимается, если невязка с ним не больше этой доли невязки без него
 CUT_ABS = 10.0  # и меньше хотя бы на столько (в единицах невязки): у настоящих срезов выигрыш 50–200, у неточного угла — единицы
 CUT_SUPPORT = 0.6  # и если видимые рёбра среза нарисованы хотя бы на столько (доля длины)
@@ -51,6 +52,7 @@ class Drawing:
     size: float  # диагональ рамки рисунка, px
     center: np.ndarray
     shape: tuple
+    raw: list = None  # все найденные линии, и короткие (для деления листа на предметы)
 
 
 def load(path: str) -> Drawing:
@@ -60,7 +62,96 @@ def load(path: str) -> Drawing:
     size = float(np.hypot(*np.ptp(pts, 0))) or 1.0
     lines = [l for l in det["lines"] if l["len"] >= max(12.0, 0.03 * size)]
     dt = cv2.distanceTransform((1 - ink).astype(np.uint8), cv2.DIST_L2, 3)
-    return Drawing(path, lines, ink, dt, size, (pts.max(0) + pts.min(0)) / 2, ink.shape)
+    return Drawing(path, lines, ink, dt, size, (pts.max(0) + pts.min(0)) / 2, ink.shape, det["lines"])
+
+
+OBJ_SEP = "::obj"  # путь предмета на листе: «файл::objK»
+
+
+def _bbox_gap(a, b):
+    """Зазор между рамками (отрицательный — перекрываются) и доля площади меньшей рамки внутри пересечения."""
+    lo, hi = np.maximum(a[0], b[0]), np.minimum(a[1], b[1])
+    gap = float(np.max(lo - hi))
+    inter = float(np.prod(np.clip(hi - lo, 0, None)))
+    area = lambda r: float(np.prod(np.maximum(r[1] - r[0], 1.0)))  # noqa: E731
+    return gap, inter / min(area(a), area(b))
+
+
+def split(D: Drawing) -> list:
+    """Предметы на листе. Связные куски туши (у наброска линия рвётся, пунктир — россыпь кусков); кусок,
+    чья рамка заметно перекрывается с рамкой другого или почти касается её, — тот же предмет. Предметы
+    мельче 15% самого крупного или с меньше чем 5 линиями — помарки. Один предмет — [D]."""
+    raw = D.raw if D.raw is not None else D.lines
+    r = max(1, int(round(0.002 * D.size)))
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    big = cv2.dilate(D.ink.astype(np.uint8), k)
+    n, lab = cv2.connectedComponents(big, connectivity=8)
+    H, W = lab.shape
+    own = []
+    for l in raw:
+        q = l["a"] + (l["b"] - l["a"]) * np.linspace(0, 1, 9)[:, None]
+        xi = np.clip(np.round(q[:, 0]).astype(int), 0, W - 1)
+        yi = np.clip(np.round(q[:, 1]).astype(int), 0, H - 1)
+        v = lab[yi, xi]
+        v = v[v > 0]
+        own.append(int(np.bincount(v).argmax()) if len(v) else 0)
+    groups = {}
+    for i, c in enumerate(own):
+        groups.setdefault(c, []).append(i)
+    boxes = []
+    for c, ids in groups.items():
+        p = np.array([q for i in ids for q in (raw[i]["a"], raw[i]["b"])])
+        boxes.append([(p.min(0), p.max(0)), ids, [c]])
+    merged = True
+    while merged:
+        merged = False
+        for a in range(len(boxes)):
+            for b in range(a + 1, len(boxes)):
+                ra, rb = boxes[a][0], boxes[b][0]
+                da, db = np.hypot(*(ra[1] - ra[0])), np.hypot(*(rb[1] - rb[0]))
+                gap, cover = _bbox_gap(ra, rb)
+                # заметное перекрытие — один предмет; вплотную — только мелкий кусок к крупному
+                # (два соседних куба на листе часто касаются рамками)
+                if cover >= 0.3 or (gap <= 0.02 * max(da, db) and min(da, db) < 0.5 * max(da, db)):
+                    boxes[a] = [(np.minimum(ra[0], rb[0]), np.maximum(ra[1], rb[1])), boxes[a][1] + boxes[b][1], boxes[a][2] + boxes[b][2]]
+                    del boxes[b]
+                    merged = True
+                    break
+            if merged:
+                break
+    diag = [float(np.hypot(*(b[0][1] - b[0][0]))) for b in boxes]
+    keep = [b for b, d in zip(boxes, diag) if d >= 0.15 * max(diag) and len(b[1]) >= 5]
+    if len(keep) <= 1 or len(D.lines) < 8:
+        return [D]
+    if len(keep) <= 1:
+        return [D]
+    # порядок чтения: по строкам (рамки, что перекрываются по высоте, — одна строка), в строке слева направо
+    keep.sort(key=lambda b: float(b[0][0][1]))
+    rows = []
+    for b in keep:
+        if rows and b[0][0][1] < np.mean([(c[0][0][1] + c[0][1][1]) / 2 for c in rows[-1]]):
+            rows[-1].append(b)
+        else:
+            rows.append([b])
+    keep = [b for row in rows for b in sorted(row, key=lambda c: float(c[0][0][0]))]
+    out = []
+    for k_, (rb, ids, comps) in enumerate(keep):
+        ink = D.ink * np.isin(lab, comps)
+        lines = [raw[i] for i in sorted(ids)]
+        pts = np.array([p for l in lines for p in (l["a"], l["b"])])
+        size = float(np.hypot(*np.ptp(pts, 0))) or 1.0
+        lines = [l for l in lines if l["len"] >= max(12.0, 0.03 * size)]
+        dt = cv2.distanceTransform((1 - ink).astype(np.uint8), cv2.DIST_L2, 3)
+        out.append(Drawing(f"{D.path}{OBJ_SEP}{k_}", lines, ink, dt, size, (pts.max(0) + pts.min(0)) / 2, ink.shape, [raw[i] for i in ids]))
+    return out
+
+
+def load_key(key: str) -> Drawing:
+    """Рисунок по ключу: файл или предмет на листе («файл::objK»)."""
+    if OBJ_SEP in key:
+        base, k = key.rsplit(OBJ_SEP, 1)
+        return split(load(base))[int(k)]
+    return load(key)
 
 
 # ---------- форма ----------
@@ -847,7 +938,7 @@ def _cands_job(args):
     path, xp, spec0, cube = args
     if path not in _DCACHE:
         _DCACHE.clear()
-        _DCACHE[path] = load(path)
+        _DCACHE[path] = load_key(path)
     return cut_candidates(_DCACHE[path], xp, spec0, cube)
 
 
@@ -974,10 +1065,30 @@ def bad_lines(D: Drawing, A, B):
 
 # ---------- разбор ----------
 def analyze(path: str, cuts: bool = True, cube_intent: bool = False) -> dict:
+    """Разбор листа. Один предмет — его разбор; несколько (у каждого своя камера: на учебном листе кубы
+    рисуют с разных точек) — {"objects": [разбор каждого], ...}."""
+    D = load(path)
+    objs = split(D)
+    if len(objs) == 1:
+        return analyze_drawing(D, cuts, cube_intent)
+    res = []
+    for O in objs:
+        r = analyze_drawing(O, cuts, cube_intent)
+        pts = np.array([p for l in O.lines for p in (l["a"], l["b"])])
+        r["bbox"] = [pts.min(0).tolist(), pts.max(0).tolist()]
+        res.append(r)
+    return {"objects": res, "lines": len(D.lines), "size": D.size, "image": [int(D.shape[1]), int(D.shape[0])]}
+
+
+def objects_of(r: dict) -> list:
+    """Разборы предметов: у листа с одним предметом — он сам."""
+    return r["objects"] if "objects" in r else [r]
+
+
+def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False) -> dict:
     """Лучшая модель (коробка или со срезом), куб или брусок; ошибки — линии, не легшие на её рёбра.
     cube_intent — на рисунке задуман куб: срезы не рассматриваются (иначе неверный угол куба можно
     «объяснить» срезом)."""
-    D = load(path)
     out = {"lines": len(D.lines), "size": D.size}
     inits = starts(D)
     if not inits:
@@ -1018,11 +1129,26 @@ def analyze(path: str, cuts: bool = True, cube_intent: bool = False) -> dict:
             missing.append({"edge": k, "cover": cov, "a": A[k].tolist(), "b": B[k].tolist()})
     ratio = float(d.max() / d.min())
     worse = (cost_c - cost) / max(cost, 1e-6)
+    gain = cost_c - cost  # насколько брусок лучше куба, в единицах невязки
+    # не куб: у чистого рисунка — куб объясняет его во много раз хуже; у живого наброска невязка и так велика,
+    # поэтому — заметное вытягивание, которое брусок объясняет заметно лучше (пороги — по наброскам автора)
+    not_cube = (worse > CUBE_COST and ratio > 1.2) or (ratio >= NC_RATIO and gain >= NC_GAIN) or (ratio >= 1.12 and gain >= NC_GAIN_STRONG)
+    slight = not not_cube and ratio >= 1.15 and (gain >= 5 or worse >= 2)
+    cube = None
+    if cube_intent:
+        # куб, как надо: та же камера и та же форма, но рёбра равны; неверные линии — относительно него
+        prc = project(xc, spec_c)
+        if prc is not None:
+            Ac, Bc, visc, Pc, _ = prc
+            cube = {"A": Ac.tolist(), "B": Bc.tolist(), "visible": visc.tolist(), "P": Pc.tolist(), "bad": bad_lines(D, Ac, Bc)}
     out.update(
         kind=spec.kind(x),
         cuts=[list(c[:1]) + [list(v) if isinstance(v, tuple) else v for v in c[1:]] for c in spec.cuts],
-        not_cube=bool(worse > CUBE_COST and ratio > 1.2),
+        not_cube=bool(not_cube),
+        cube_slight=bool(slight),
         cube_worse=float(worse),
+        cube_gain=float(gain),
+        cube_model=cube,
         cost=cost,
         cost_cube=cost_c,
         dims=d.tolist(),
@@ -1049,24 +1175,38 @@ def render(path: str, r: dict, out: str):
     """Картинка разбора: рисунок бледно, модель (как надо) — зелёным пунктиром, неверные линии — красным."""
     img = cv2.imread(path)
     vis = (img * 0.45 + 140).astype(np.uint8)
-    if "A" in r:
-        for a, b, v in zip(np.array(r["A"]), np.array(r["B"]), r["visible"]):
+    for k, o in enumerate(objects_of(r)):
+        if "A" not in o:
+            continue
+        for a, b, v in zip(np.array(o["A"]), np.array(o["B"]), o["visible"]):
             L = np.linalg.norm(b - a)
             step = 10 if v else 5
             for t0 in np.arange(0, L, 2 * step):
                 p0 = a + (b - a) * t0 / L
                 p1 = a + (b - a) * min(L, t0 + step) / L
                 cv2.line(vis, tuple(np.round(p0).astype(int)), tuple(np.round(p1).astype(int)), (60, 170, 60), 2 if v else 1, cv2.LINE_AA)
-        for b in r["bad"]:
+        for b in o["bad"]:
             cv2.line(vis, tuple(np.round(b["a"]).astype(int)), tuple(np.round(b["b"]).astype(int)), (40, 40, 220), 3, cv2.LINE_AA)
-        txt = f"{r.get('kind', '')}  {'NOT A CUBE ' if r.get('not_cube') else ''}edges {':'.join(f'{x / min(r['dims']):.2f}' for x in sorted(r['dims']))}  bad lines {len(r['bad'])}"
-        cv2.putText(vis, txt, (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (40, 40, 180), 2, cv2.LINE_AA)
+        txt = f"{o.get('kind', '')}  {'NOT A CUBE ' if o.get('not_cube') else ''}{':'.join(f'{x / min(o['dims']):.2f}' for x in sorted(o['dims']))}  bad {len(o['bad'])}"
+        org = (12, 28 + 26 * k) if "bbox" not in o else (int(o["bbox"][0][0]), max(16, int(o["bbox"][0][1]) - 8))
+        cv2.putText(vis, txt, org, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (40, 40, 180), 1, cv2.LINE_AA)
     cv2.imwrite(out, vis)
 
 
+def summary(r: dict) -> str:
+    parts = []
+    for o in objects_of(r):
+        if "A" not in o:
+            parts.append("не распознан")
+            continue
+        d = sorted(o["dims"])
+        parts.append(f"{o['kind']}{' НЕ КУБ' if o.get('not_cube') else ''} {':'.join(f'{x / d[0]:.2f}' for x in d)} неверных {len(o['bad'])} недостаёт {len(o['missing'])}")
+    return " | ".join(parts)
+
+
 if __name__ == "__main__":
-    a = sys.argv[1:]
-    res = analyze(a[0])
-    print({k: v for k, v in res.items() if k in ("lines", "kind", "ratio", "not_cube", "cube_worse", "f")}, "неверных линий:", len(res.get("bad", [])))
+    a = [x for x in sys.argv[1:] if not x.startswith("--")]
+    res = analyze(a[0], cube_intent="--cube" in sys.argv)
+    print(summary(res))
     if len(a) > 1:
         render(a[0], res, a[1])

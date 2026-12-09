@@ -186,19 +186,28 @@
     const sel = S.sel !== null && S.list ? S.list[S.sel] : null;
     const dim = sel ? 0.25 : 1;
     const sw = Math.max(W, H) / 400;
-    if (r && r.A) {
+    const objs = r ? (r.objects || [r]) : [];
+    objs.forEach((o, n) => {
+      if (!o.A) return;
+      // при выбранном замечании модель его предмета — ярче, остальные — бледнее
+      const od = sel && sel.obj !== undefined && sel.obj !== n ? 0.12 : dim;
       if (S.layers.model)
-        r.A.forEach((a, k) => (svg += seg(a, r.B[k], "", `stroke="#2e8b57" stroke-width="${(r.visible[k] ? 1.6 : 0.8) * sw}" stroke-dasharray="${(r.visible[k] ? 7 : 4) * sw} ${(r.visible[k] ? 5 : 4) * sw}" opacity="${0.85 * dim}"`)));
-      if (S.res.compare && S.layers.ref) {
-        for (const [a, b] of S.res.compare.ref_edges) svg += seg(a, b, "", `stroke="#2b6fd6" stroke-width="${1.6 * sw}" opacity="${0.8 * dim}"`);
-        for (const [a, b] of S.res.compare.arrows) svg += seg(a, b, "", `stroke="#2b6fd6" stroke-width="${1.6 * sw}" marker-end="url(#arB)" opacity="${dim}"`);
-      }
-      const issues = S.res.issues;
-      issues.forEach((i, k) => {
-        const on = !sel || S.list[S.sel] === i;
+        o.A.forEach((a, k) => (svg += seg(a, o.B[k], "", `stroke="#2e8b57" stroke-width="${(o.visible[k] ? 1.6 : 0.8) * sw}" stroke-dasharray="${(o.visible[k] ? 7 : 4) * sw} ${(o.visible[k] ? 5 : 4) * sw}" opacity="${0.85 * od}"`)));
+      if (objs.length > 1 && o.bbox) svg += `<text x="${o.bbox[0][0]}" y="${o.bbox[0][1] - 6 * sw}" font-size="${9 * sw}" font-family="-apple-system,sans-serif" fill="#2e8b57" opacity="${Math.max(od, 0.5)}">${n + 1}</text>`;
+    });
+    if (r && S.res.compare && S.layers.ref) {
+      for (const [a, b] of S.res.compare.ref_edges) svg += seg(a, b, "", `stroke="#2b6fd6" stroke-width="${1.6 * sw}" opacity="${0.8 * dim}"`);
+      for (const [a, b] of S.res.compare.arrows) svg += seg(a, b, "", `stroke="#2b6fd6" stroke-width="${1.6 * sw}" marker-end="url(#arB)" opacity="${dim}"`);
+    }
+    if (r) {
+      S.res.issues.forEach((i) => {
+        const on = !sel || sel === i;
+        // «не куб»: куб, как надо, — только когда замечание выбрано (иначе он перекрывает остальные пометки)
+        if (!sel && (i.kind === "cube" || i.kind === "cube_slight")) return;
         const op = on ? 1 : 0.15;
         const m = i.marks || {};
-        if (S.layers.bad) for (const li of m.draw || []) { const [a, b] = r.drawn[li]; svg += seg(a, b, "", `stroke="#d23c3c" stroke-width="${3 * sw}" stroke-linecap="round" opacity="${op}"`); }
+        const o = objs[i.obj || 0] || {};
+        if (S.layers.bad) for (const li of m.draw || []) { const [a, b] = o.drawn[li]; svg += seg(a, b, "", `stroke="#d23c3c" stroke-width="${3 * sw}" stroke-linecap="round" opacity="${op}"`); }
         if (S.layers.fix) {
           for (const [a, b] of m.fix || []) svg += seg(a, b, "", `stroke="${i.kind === "missing" ? "#d9822b" : "#13a36a"}" stroke-width="${2.6 * sw}" stroke-dasharray="${8 * sw} ${5 * sw}" opacity="${op}"`);
           for (const [a, b] of m.arrow || []) svg += seg(a, b, "", `stroke="#d23c3c" stroke-width="${2.4 * sw}" marker-end="url(#arR)" opacity="${op}"`);

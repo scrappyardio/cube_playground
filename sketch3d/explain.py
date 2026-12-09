@@ -119,14 +119,23 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
         long_ax = int(order[-1])
         pct = round(100 * (d[long_ax] / np.median(d) - 1))
         fam = _family_edges(r, long_ax)
+        cm = r.get("cube_model")
+        marks = {"fix": fam}
+        how = "Рёбра, отмеченные пунктиром, длиннее остальных."
+        if cm and cm["bad"]:
+            # куб, как надо, при той же камере: красным — линии, которые с ним расходятся, зелёным — куда их перенести
+            Ac, Bc = np.array(cm["A"]), np.array(cm["B"])
+            marks = {"draw": [b["line"] for b in cm["bad"]], "fix": [_seg(a, b) for a, b in zip(Ac, Bc)]}
+            how = "Зелёный пунктир — куб при той же перспективе; красным — линии, которые с ним расходятся."
         if r.get("not_cube"):
-            out.append({"sev": 2, "kind": "cube", "title": f"Не куб: рёбра одного направления длиннее на {pct}%", "text": "Если восстановить предмет по перспективе, рёбра, отмеченные пунктиром, заметно длиннее остальных — нарисован брусок, а не куб. Укороти их.", "marks": {"fix": fam}})
-        elif ratio >= SLIGHT and r.get("cube_worse", 0) >= 2:
-            out.append({"sev": 1, "kind": "cube_slight", "title": f"Куб немного вытянут — на {pct}%", "text": "Рёбра, отмеченные пунктиром, чуть длиннее остальных. Это небольшая неточность, но её видно.", "marks": {"fix": fam}})
+            out.append({"sev": 2, "kind": "cube", "title": f"Не куб: рёбра одного направления длиннее на {pct}%", "text": "Если восстановить предмет по перспективе, рёбра одного направления заметно длиннее остальных — нарисован брусок, а не куб. " + how, "marks": marks})
+        elif r.get("cube_slight", ratio >= SLIGHT and r.get("cube_worse", 0) >= 2):
+            out.append({"sev": 1, "kind": "cube_slight", "title": f"Куб немного вытянут — на {pct}%", "text": "Небольшая неточность, но её видно. " + how, "marks": marks})
     else:
         txt = " : ".join(f"{x:.2f}".replace(".", ",") for x in sorted(d / d.min()))
         out.append({"sev": 0, "kind": "proportions", "title": f"Пропорции {txt}", "text": "Длины рёбер предмета в пространстве (по перспективе рисунка).", "marks": {}})
-    out.sort(key=lambda i: -i["sev"])
+    rank = {"cube": 0, "shape_bad": 0, "corner": 1, "line": 2, "missing": 3}
+    out.sort(key=lambda i: (-i["sev"], rank.get(i["kind"], 5)))
     return out
 
 
@@ -147,4 +156,19 @@ def _family_edges(r: dict, axis: int) -> list:
         nu = np.linalg.norm(u)
         if nu > 1e-9 and abs(dvec[0] * u[1] - dvec[1] * u[0]) / nu < np.sin(np.radians(1.5)):
             out.append(_seg(a, b))
+    return out
+
+
+def explain_sheet(r: dict, cube_intent: bool = False) -> list[dict]:
+    """Замечания по всему листу: у каждого предмета свои; obj — номер предмета (линии в marks.draw — его)."""
+    objs = r["objects"] if "objects" in r else [r]
+    out = []
+    for k, o in enumerate(objs):
+        for i in explain(o, cube_intent):
+            i["obj"] = k
+            if len(objs) > 1:
+                i["title"] = f"{k + 1}. {i['title']}"
+            out.append(i)
+    if len(objs) > 1:
+        out.sort(key=lambda i: (-i["sev"], i["obj"]))
     return out
