@@ -39,6 +39,7 @@ CUT_SUPPORT = 0.6  # и если видимые рёбра среза нарис
 N_EDGE_SAMPLES = 96  # точек вдоль видимых рёбер модели для поиска улик среза
 EDGE_T = np.linspace(0.1, 0.9, 9)  # точки на каждом видимом ребре модели (без концов: у угла тушь бывает с зазором)
 FAST = os.environ.get("SK_FAST", "1") == "1"  # быстрый расчёт вершин (строение формы — один раз)
+WIDE = os.environ.get("SK_WIDE", "1") == "1"  # широкий поиск (1–2 мин на рисунок вместо 15–20 с)
 MAX_EDGES = 24  # рёбер у формы не больше (у коробки 12, у среза угла 15, у двух срезов до 21) — постоянная длина невязки
 
 
@@ -909,6 +910,16 @@ def cut_support(D: Drawing, x, spec: Spec) -> float:
 ALL_CUTS = [("corner", s) for s in CORNERS] + [("edge", ax, s) for ax, s in EDGES] + [("wedge", ax, s) for ax, s in EDGES]
 
 
+def cut_inits(kind: str, m: int):
+    """Начальные глубины среза (в логитах долей ребра: −0,6 ≈ 0,37, 0,4 ≈ 0,6, 3 ≈ почти целиком). Кроме
+    равных — и неравные: у среза ребра один край бывает мелким, а другой — почти во всю грань."""
+    if kind == "edge":
+        base = [(-0.6, -0.6), (3.0, 3.0)]
+        return base + ([(-0.6, 3.0), (3.0, -0.6), (0.4, 0.4)] if WIDE else [])
+    base = [(-0.6,) * 3, (0.4,) * 3]
+    return base + ([(2.0, -0.6, -0.6), (-0.6, 2.0, -0.6), (-0.6, -0.6, 2.0)] if WIDE else [])
+
+
 def cut_candidates(D: Drawing, x0, spec0: Spec, cube: bool, nfev=10):
     """Каждое место ещё одного среза от позы x0: подгонка только самого среза (2–3 параметра, дёшево)."""
     out = []
@@ -923,7 +934,7 @@ def cut_candidates(D: Drawing, x0, spec0: Spec, cube: bool, nfev=10):
             F = Fit(D, spec)
             out.append((F.cost(x0[:k0]), x0[:k0].copy(), spec))
             continue
-        for u0 in ((-0.6,) * m, (3.0,) * m) if c[0] == "edge" else ((-0.6,) * m, (0.4,) * m):  # доли ~0,37 / ~0,6 / почти целиком
+        for u0 in cut_inits(c[0], m):
             F = Fit(D, spec)
             x, cst = F.run(np.r_[x0[:k0], u0], stages=(list(range(k0, k0 + m)),), nfev=nfev)
             out.append((cst, x, spec))
@@ -931,6 +942,9 @@ def cut_candidates(D: Drawing, x0, spec0: Spec, cube: bool, nfev=10):
 
 
 PARALLEL = os.environ.get("SK_PARALLEL") == "1"
+# отбор гипотез среза: первого и второго (сколько подгонять с фиксированным поворотом, сколько — целиком)
+REFINE1 = dict(top=8, wide=12, wedges=5, per_pose=10) if WIDE else dict(top=4, wide=12, wedges=3)
+REFINE2 = dict(top=6, wide=16) if WIDE else dict(top=3, wide=8)
 _DCACHE: dict = {}
 
 
@@ -942,12 +956,54 @@ def _cands_job(args):
     return cut_candidates(_DCACHE[path], xp, spec0, cube)
 
 
-def refine(D: Drawing, cands, top=4, wide=12, wedges=3, nfev_mid=80):
+def _fit_job(args):
+    path, x, spec, free, nfev = args
+    if path not in _DCACHE:
+        _DCACHE.clear()
+        _DCACHE[path] = load_key(path)
+    return Fit(_DCACHE[path], spec).run(x, stages=(free,), nfev=nfev)
+
+
+_POOL = None
+
+
+def fit_many(D: Drawing, jobs):
+    """Независимые подгонки (рисунок, x, форма, свободные параметры, шагов): по ядрам процессора, если можно."""
+    global _POOL
+    if PARALLEL and len(jobs) > 4:
+        from concurrent.futures import ProcessPoolExecutor
+
+        if _POOL is None:
+            _POOL = ProcessPoolExecutor(max_workers=os.cpu_count() or 2)
+        return list(_POOL.map(_fit_job, jobs, chunksize=max(1, len(jobs) // (4 * (os.cpu_count() or 2)))))
+    return [Fit(D, spec).run(x, stages=(free,), nfev=nfev) for _, x, spec, free, nfev in jobs]
+
+
+def refine(D: Drawing, cands, top=4, wide=12, wedges=3, nfev_mid=80, per_pose=0):
     """Отбор в три ступени. 1) wide лучших по подгонке одного среза (и лучший клин от каждой позы — у клина
     своя квота: его гипотеза оценена от позы коробки без подгонки размеров) — подгонка размеров, положения,
     камеры и среза при фиксированном повороте; 2) top лучших — всё вместе (nfev_mid шагов); 3) лучший — до конца."""
-    srt = sorted(cands, key=lambda q: q[0])
-    pick = srt[:wide]
+    if cands and isinstance(cands[0], list):
+        # гипотезы по позам: невязка «до подгонки размеров» у разных поз несравнима (у точной позы коробка ещё
+        # не подогнана под срез и проигрывает), поэтому от каждой позы — свои лучшие, плюс лучшие в целом
+        groups = cands
+        cands = [q for g in groups for q in g]
+        srt = sorted(cands, key=lambda q: q[0])
+        pick = srt[:wide]
+        for g in groups:
+            # от позы — per_pose разных мест среза (у каждого — лучшее из начал): копии одного места пользы не дают
+            seen = set()
+            for q in sorted(g, key=lambda q: q[0]):
+                if len(seen) >= per_pose:
+                    break
+                if q[2].cuts in seen:
+                    continue
+                seen.add(q[2].cuts)
+                if not any(q is c for c in pick):
+                    pick.append(q)
+    else:
+        srt = sorted(cands, key=lambda q: q[0])
+        pick = srt[:wide]
     seen_pose = set()
     for q in srt:
         if q[2].cuts and q[2].cuts[-1][0] == "wedge":
@@ -958,42 +1014,53 @@ def refine(D: Drawing, cands, top=4, wide=12, wedges=3, nfev_mid=80):
             pick.append(q)
             if len(seen_pose) >= wedges:
                 break
-    fixed_rot = []
-    for cst, x, spec in pick:
-        F = Fit(D, spec)
-        free = [0, 1, 5, 6, 7, 8, 9, 10] + list(range(11, spec.n))
-        x, cst = F.run(x, stages=(free,), nfev=20)
-        fixed_rot.append((cst, x, spec))
+    jobs = [(D.path, x, spec, [0, 1, 5, 6, 7, 8, 9, 10] + list(range(11, spec.n)), 20) for cst, x, spec in pick]
+    fixed_rot = [(c, x, j[2]) for (x, c), j in zip(fit_many(D, jobs), jobs)]
     fixed_rot.sort(key=lambda q: q[0])
-    mid = []
-    for cst, x, spec in fixed_rot[:top]:
-        F = Fit(D, spec)
-        x, cst = F.run(x, stages=(None,), nfev=nfev_mid)
-        mid.append((cst, x, spec))
+    # разнообразие: копии одной гипотезы (та же поза пришла из разных начал) не занимают все места —
+    # не больше двух одинаковых срезов
+    chosen, count = [], {}
+    for q in fixed_rot:
+        k = q[2].cuts
+        if count.get(k, 0) >= 2 or any(k == c[2].cuts and abs(q[0] - c[0]) < 0.01 * c[0] + 0.05 for c in chosen):
+            continue
+        count[k] = count.get(k, 0) + 1
+        chosen.append(q)
+        if len(chosen) >= top:
+            break
+    jobs = [(D.path, x, spec, None, nfev_mid) for cst, x, spec in chosen]
+    mid = [(c, x, j[2]) for (x, c), j in zip(fit_many(D, jobs), jobs)]
     cst, x, spec = min(mid, key=lambda q: q[0])
     F = Fit(D, spec)
     x, cst = F.run(x, stages=(None,))
     return x, cst, spec
 
 
-def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses: int = 6):
+def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses: int = 10 if WIDE else 6):
     """Срезы. Поза коробки, искажённая срезом, — главная беда, поэтому место среза ищется от нескольких поз
     коробки сразу, а выбирается по невязке «коробка + срез», а не голой коробки. Срез принимается, только если
     объясняет рисунок намного лучше и его рёбра нарисованы; затем так же — второй срез."""
     x0, cost0, spec0, others = base
     poses = [x0] + list(framed)[:n_poses]
-    cands = []
+    groups = []
     if PARALLEL and len(poses) > 1:
         # позы независимы — по ядрам процессора (в приложении один рисунок за раз)
         from concurrent.futures import ProcessPoolExecutor
 
         with ProcessPoolExecutor(max_workers=min(len(poses), os.cpu_count() or 2)) as ex:
             for part in ex.map(_cands_job, [(D.path, xp, spec0, cube) for xp in poses]):
-                cands += part
+                groups.append(part)
     else:
         for xp in poses:
-            cands += cut_candidates(D, xp, spec0, cube)
-    x, cst, spec = refine(D, cands)
+            groups.append(cut_candidates(D, xp, spec0, cube))
+    cands = groups if WIDE else [q for g in groups for q in g]
+    x, cst, spec = refine(D, cands, **REFINE1)
+    if WIDE:
+        # второй проход: поза коробки от найденной формы со срезом точнее, чем у голой коробки, — места среза
+        # перебираются ещё раз от неё (срез, подогнанный к неверной позе, бывает не того размера и не там)
+        x2, c2, s2 = refine(D, cut_candidates(D, x[:spec0.n], spec0, cube), **REFINE1)
+        if c2 < cst:
+            x, cst, spec = x2, c2, s2
 
     def gains(new, old):
         # и во сколько раз, и на сколько: мелкое улучшение уже хорошо объяснённого рисунка — не повод для среза
@@ -1005,7 +1072,7 @@ def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses
         return one if one_ok else None
     # второй срез ищется всегда: у формы с двумя срезами первый в одиночку часто не даёт нужного выигрыша
     # (второй остаётся необъяснённым); пара принимается, если вместе — намного лучше коробки (и одного среза)
-    x2, c2, s2 = refine(D, cut_candidates(D, x, spec, cube), top=3, wide=8)
+    x2, c2, s2 = refine(D, cut_candidates(D, x, spec, cube), **REFINE2)
     two_ok = gains(c2, cst if one_ok else cost0) and cut_support(D, x2, s2) >= CUT_SUPPORT
     if two_ok:
         return (x2, c2, s2)
@@ -1016,7 +1083,7 @@ def framed_poses(D: Drawing, cube: bool):
     """Позы по тройкам направлений: поворот как у тройки (он устойчив к линиям среза), подгоняются только
     положение, размеры и камера — голая коробка не успевает повернуться, подстраиваясь под срез."""
     out = []
-    for _, R, f, p in frames(D):
+    for _, R, f, p in frames(D, top=10 if WIDE else 6):
         x0 = frame_start(D, R, f, p)
         F = Fit(D, Spec(cube))
         x, c = F.run(x0, stages=((5, 6, 7, 0, 1, 8, 9, 10),), nfev=40)
@@ -1044,6 +1111,10 @@ def best_model(D: Drawing, cube: bool, inits, allow_cuts: bool = True):
 BEST_BASE: dict = {}
 
 
+def _angle(v, w) -> float:
+    return float(np.degrees(np.arccos(min(1.0, abs(v @ w) / (np.linalg.norm(v) * np.linalg.norm(w) + 1e-9)))))
+
+
 def bad_lines(D: Drawing, A, B):
     """Линии, не легшие на рёбра модели: сильно в стороне или повёрнуты (у длинных линий) и заметно смещены.
     Пороги — по стенду: у верных линий угол к ребру модели почти всегда до 2,6°, у повёрнутых — от 3,7°."""
@@ -1056,6 +1127,15 @@ def bad_lines(D: Drawing, A, B):
         r = float(dist[:, e].max())
         v, w = B[e] - A[e], l["b"] - l["a"]
         ang = float(np.degrees(np.arccos(min(1.0, abs(v @ w) / (np.linalg.norm(v) * np.linalg.norm(w) + 1e-9)))))
+        # две разные рёбра на одной прямой (видимое и невидимое за ним) детектор склеивает в одну линию:
+        # она верна, если каждую её точку покрывает какое-нибудь ребро модели
+        # (рёбра, покрывающие её, — не меньше двух и все на одной прямой с ней: иначе это не склейка, а
+        # неверная линия, которая лишь проходит рядом с соседним ребром)
+        par = [j for j in range(len(A)) if _angle(B[j] - A[j], w) <= 1.5]
+        if len(par) >= 2:
+            dp = dist[:, par]
+            if dp.min(1).max() <= tol and len(set(dp.argmin(1).tolist())) >= 2:
+                continue
         if r > 1.3 * tol or (ang > ANG_BAD and l["len"] >= 0.12 * D.size and r > 0.5 * tol):
             ea = float(seg_dist(np.atleast_2d(l["a"]), A[e][None], B[e][None])[0, 0])
             eb = float(seg_dist(np.atleast_2d(l["b"]), A[e][None], B[e][None])[0, 0])
