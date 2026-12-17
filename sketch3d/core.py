@@ -1292,6 +1292,14 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict) -> dict:
     poses = [base[0]] + [q[1] for q in base[3]] + framed_poses(D, False)
     K, x, cost, M = fit_multi(D, poses)
     prs = M.project(x)
+    own = []
+    if K >= 2:
+        # своя камера: какая-то коробка нарисована со своими точками схода (повёрнута относительно остальных)
+        from sketch3d.multi import own_camera
+
+        own = own_camera(D, x, K, cost)
+        for o in own:
+            o["flag"] = bool(o["ratio"] < OWN_RATIO and o["gain"] > OWN_GAIN and o["angle"] > OWN_ANGLE)
     if REFIT:
         # «как надо» — без неверных линий (как у одной коробки)
         A0 = np.vstack([pr[0] for pr in prs])
@@ -1327,6 +1335,7 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict) -> dict:
     out.update(
         kind="boxes" if K > 1 else "box",
         boxes=boxes,
+        own_camera=own,
         box_of=box_of.tolist(),
         cost=cost,
         dims=boxes[0]["dims"],
@@ -1349,6 +1358,11 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict) -> dict:
 
 
 REFIT = os.environ.get("SK_REFIT", "1") == "1"
+# «своя камера» у коробки: подгонка с её собственным поворотом лучше общей во столько раз, на столько единиц
+# невязки и поворот отличается больше чем на столько градусов (подобрано по synth_multi)
+OWN_RATIO = float(os.environ.get("SK_OWN_RATIO", "0.8"))
+OWN_GAIN = float(os.environ.get("SK_OWN_GAIN", "10"))
+OWN_ANGLE = float(os.environ.get("SK_OWN_ANGLE", "3"))
 
 
 def refit_without(D: Drawing, x, spec: Spec, bad: list, max_share: float = 0.4):

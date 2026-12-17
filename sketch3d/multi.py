@@ -30,11 +30,13 @@ GAIN, ABS = 0.7, 10.0  # коробка принимается, если нев�
 SUPPORT = 0.6  # и её видимые рёбра нарисованы хотя бы на столько
 
 
-def single(x, k):
-    """Параметры k-й коробки в виде одной коробки core: [log a, log b, поворот, положение, log f, точка взгляда]."""
+def single(x, k, own=None, K=None):
+    """Параметры k-й коробки в виде одной коробки core: [log a, log b, поворот, положение, log f, точка взгляда].
+    own — номер коробки со своим поворотом (её поворот — три последних параметра x; K — число коробок)."""
     g = x[:G]
     b = x[G + B * k : G + B * (k + 1)]
-    return np.r_[b[0:2], g[0:3], b[2:5], g[3], g[4:6]]
+    rot = x[G + B * K : G + B * K + 3] if own is not None and k == own else g[0:3]
+    return np.r_[b[0:2], rot, b[2:5], g[3], g[4:6]]
 
 
 def pack(xs):
@@ -44,8 +46,8 @@ def pack(xs):
 
 
 class MultiFit:
-    def __init__(self, D, K, cap=8.0):
-        self.D, self.K = D, K
+    def __init__(self, D, K, cap=8.0, own=None):
+        self.D, self.K, self.own = D, K, own
         self.F = [Fit(D, Spec(False)) for _ in range(K)]  # проекция каждой коробки (с её строением)
         self.s = 0.01 * D.size
         self.cap = cap  # дальше cap% рисунка — «не моя линия»: малый cap — коробка цепляется за свою часть рисунка
@@ -55,7 +57,7 @@ class MultiFit:
     def project(self, x):
         out = []
         for k in range(self.K):
-            xs = single(x, k)
+            xs = single(x, k, self.own, self.K)
             F = self.F[k]
             if getattr(F, "topo", None) is None or not F.topo.matches(xs):
                 F.topo = core.Topo(xs, F.spec)
@@ -92,8 +94,9 @@ class MultiFit:
         return float(np.sum(np.where(np.abs(r) <= 1, r**2, 2 * np.abs(r) - 1)))
 
     def bounds(self):
-        lo = np.full(G + B * self.K, -np.inf)
-        hi = np.full(G + B * self.K, np.inf)
+        n = G + B * self.K + (3 if self.own is not None else 0)
+        lo = np.full(n, -np.inf)
+        hi = np.full(n, np.inf)
         lo[3], hi[3] = np.log(50.0), np.log(1e6)
         for k in range(self.K):
             lo[G + B * k : G + B * k + 2], hi[G + B * k : G + B * k + 2] = -1.5, 1.5
@@ -219,6 +222,23 @@ def fit_multi(D, poses, verbose=False, n_first=4):
         if best is None or res[2] < best[2]:
             best = res
     return best
+
+
+def own_camera(D, x, K, cost, nfev=120):
+    """Своя камера: для каждой коробки — подгонка, где у неё свой поворот (остальное — общее). Насколько это
+    лучше общей камеры (во сколько раз и на сколько меньше невязка) и на сколько градусов её поворот отличается."""
+    from scipy.spatial.transform import Rotation
+
+    out = []
+    for k in range(K):
+        M = MultiFit(D, K, own=k)
+        x0 = np.r_[x, x[0:3]]
+        xo, co = M.run(x0, nfev=nfev)
+        Ra = Rotation.from_rotvec(xo[0:3])
+        Rb = Rotation.from_rotvec(xo[G + B * K : G + B * K + 3])
+        ang = float(np.degrees((Ra.inv() * Rb).magnitude()))
+        out.append({"box": k, "cost_own": co, "ratio": co / max(cost, 1e-9), "gain": cost - co, "angle": ang})
+    return out
 
 
 def analyze_multi(path, strict=None, verbose=False):

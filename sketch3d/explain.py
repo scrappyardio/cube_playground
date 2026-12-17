@@ -87,6 +87,33 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
                 "marks": {"draw": [b["line"]], "fix": [_seg(A[b["edge"]], B[b["edge"]])]},
             }
         )
+    # своя камера: коробки нарисованы с разными точками схода. Поворот относителен — у двух коробок обе дают
+    # одно и то же, поэтому замечание одно на обе; у трёх и больше — та, у которой своя камера помогает больше всех
+    box_of = r.get("box_of")
+    flagged = [o for o in r.get("own_camera", []) if o.get("flag")]
+    if flagged and box_of:
+        nb = len(r.get("boxes", []))
+        o = min(flagged, key=lambda q: q["cost_own"])
+        ks = list(range(nb)) if nb == 2 else [o["box"]]
+        mine = [b for b in bad if box_of[b["edge"]] in ks]
+        edges_k = [e for e in range(len(A)) if box_of[e] in ks]
+        title = (
+            f"Коробки нарисованы с разными точками схода — как будто повёрнуты друг относительно друга на {o['angle']:.0f}°"
+            if nb == 2
+            else f"Коробка {o['box'] + 1} нарисована со своими точками схода — как будто повёрнута на {o['angle']:.0f}°"
+        )
+        out.append(
+            {
+                "sev": 2,
+                "kind": "own_camera",
+                "title": title,
+                "text": "У коробок одного предмета общие точки схода: рёбра одного направления у всех сходятся в одну точку. "
+                "Здесь рёбра " + ("коробок" if nb == 2 else "этой коробки") + " идут в разные точки, как будто коробка повёрнута. "
+                "Пунктир — рёбра при общих точках схода; красным — линии, которые с ними расходятся. Если коробка и правда "
+                "стоит повёрнутой, это не ошибка.",
+                "marks": {"draw": [b["line"] for b in mine], "fix": [_seg(A[e], B[e]) for e in edges_k]},
+            }
+        )
     # видимые рёбра без туши
     miss = r.get("missing", [])
     if miss:
@@ -142,7 +169,7 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
     else:
         txt = " : ".join(f"{x:.2f}".replace(".", ",") for x in sorted(d / d.min()))
         out.append({"sev": 0, "kind": "proportions", "title": f"Пропорции {txt}", "text": "Длины рёбер предмета в пространстве (по перспективе рисунка).", "marks": {}})
-    rank = {"cube": 0, "shape_bad": 0, "corner": 1, "line": 2, "missing": 3}
+    rank = {"cube": 0, "own_camera": 0, "shape_bad": 0, "corner": 1, "line": 2, "missing": 3}
     out.sort(key=lambda i: (-i["sev"], rank.get(i["kind"], 5)))
     # «как надо» — предмет целиком при той же камере, проведённый по верным линиям рисунка: в каждом замечании
     # он виден бледнее (ребро замечания — ярче), а первым пунктом — весь сразу, со всеми неверными линиями и

@@ -182,7 +182,7 @@ def judge(tr, r):
     bad = r.get("bad", [])
     o = {"error": err["type"], "boxes_found": r.get("n_boxes", 0), "bad": len(bad)}
     if err["type"] == "none":
-        o["ok"] = not bad
+        o["ok"] = not bad and not any(x.get("flag") for x in r.get("own_camera", []))
     elif err["type"] == "corner":
         v = np.array(tr["boxes"][err["box"]]["P"][err["vertex"]])
         o["ok"] = any(min(np.hypot(*(np.array(b["a"]) - v)), np.hypot(*(np.array(b["b"]) - v))) < 0.08 * size for b in bad)
@@ -191,6 +191,8 @@ def judge(tr, r):
         e = bx["edges"][err["edge"]]
         mid = (np.array(bx["P"][e["i"]]) + np.array(bx["P"][e["j"]])) / 2
         o["ok"] = any(np.hypot(*((np.array(x["a"]) + np.array(x["b"])) / 2 - mid)) < 0.25 * size for x in bad)
+    elif any(o.get("flag") for o in r.get("own_camera", [])):  # camera: найдена «своя камера»
+        o["ok"] = True
     else:  # camera: отмечены рёбра второй коробки (хотя бы два)
         bx = tr["boxes"][1]
         PA = np.array([bx["P"][e["i"]] for e in bx["edges"]])
@@ -208,9 +210,10 @@ def _one(args):
     t0 = time.time()
     try:
         if mode == "multi":
-            from sketch3d.multi import analyze_multi
+            from sketch3d.core import analyze
 
-            r = analyze_multi(os.path.join(d, t["file"]))
+            r = analyze(os.path.join(d, t["file"]), intent="boxes")
+            r["n_boxes"] = len(r.get("boxes", []))
         else:
             from sketch3d.core import analyze
 
