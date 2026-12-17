@@ -59,7 +59,9 @@ def one(args):
     t0 = time.time()
     try:
         # режим «Кубы» — у задуманных кубов (как сделал бы пользователь), остальные — свободно
-        r = analyze(os.path.join(d, t["file"]), cuts=os.environ.get("SK_CUTS", "1") == "1", cube_intent=tr["kind"] == "cube")
+        # SK_INTENT=1 — пользователь сказал, что нарисовано (кнопка «что нарисовано»): куб, коробка или со срезом
+        intent = ("cube" if tr["kind"] == "cube" else "box" if tr["kind"] == "box" else "cut") if os.environ.get("SK_INTENT") == "1" else "auto"
+        r = analyze(os.path.join(d, t["file"]), cuts=os.environ.get("SK_CUTS", "1") == "1", cube_intent=tr["kind"] == "cube", intent=intent)
     except Exception as e:  # noqa: BLE001
         r = {"error": str(e)}
     o = judge(t, tr, r)

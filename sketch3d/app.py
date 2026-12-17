@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("SK_PARALLEL", "1")  # один рисунок за раз — перебор срезов по ядрам процессора
 from sketch3d.compare_ref import compare  # noqa: E402
-from sketch3d.core import analyze  # noqa: E402
+from sketch3d.core import INTENTS, analyze  # noqa: E402
 from sketch3d.explain import explain_sheet  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -36,9 +36,10 @@ def run(payload: dict) -> dict:
         path = f.name
     try:
         t0 = time.time()
-        cube = bool(payload.get("cube"))
+        intent = payload.get("intent") if payload.get("intent") in INTENTS else ("cube" if payload.get("cube") else "auto")
+        cube = intent == "cube"
         strict = payload.get("strict") if payload.get("strict") in ("clean", "sketch") else None
-        r = analyze(path, cube_intent=cube, strict=strict)
+        r = analyze(path, strict=strict, intent=intent)
         res = {"result": r, "issues": explain_sheet(r, cube_intent=cube), "sec": None}
         if payload.get("view") and "A" in r:
             try:

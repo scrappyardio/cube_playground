@@ -34,6 +34,9 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
     out = []
     kind = r.get("kind", "box")
     shape = "куб" if kind == "box" and (cube_intent or r["ratio"] < SLIGHT) else KIND_RU.get(kind, kind)
+    if kind == "boxes":
+        n = len(r.get("boxes", []))
+        shape = f"{n} коробки с одной камерой" if n < 5 else f"{n} коробок с одной камерой"
     out.append({"sev": 0, "kind": "shape", "title": f"Форма: {shape}", "text": "Так рисунок понят: зелёный пунктир — восстановленный предмет при одной камере, по нему проверяются все линии.", "marks": {}})
 
     # углы не на месте: неверные линии, чей «плохой» конец (дальше от своего ребра модели) у одного угла модели
@@ -107,7 +110,7 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
                 "title": f"{KIND_RU.get(kind, kind).capitalize()} — или неверно нарисованный угол?",
                 "text": "Рисунок объясняется и срезом, и обычной коробкой, у которой неточно нарисованы "
                 f"{len(alt['bad'])} линии. Если срез не задуман — красным отмечены линии, пунктир показывает коробку, как надо. "
-                "Если задуман куб — включи «Кубы»: тогда срезы не рассматриваются.",
+                "Если срез не задуман — выбери «Коробка» или «Куб» в «Что нарисовано»: тогда срезы не рассматриваются.",
                 "marks": {"draw": [b["line"] for b in alt["bad"]], "fix": [_seg(Aa[b["edge"]], Ba[b["edge"]]) for b in alt["bad"]]},
             }
         )
@@ -131,6 +134,11 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
             out.append({"sev": 2, "kind": "cube", "title": f"Не куб: рёбра одного направления длиннее на {pct}%", "text": "Если восстановить предмет по перспективе, рёбра одного направления заметно длиннее остальных — нарисован брусок, а не куб. " + how, "marks": marks})
         elif r.get("cube_slight", ratio >= SLIGHT and r.get("cube_worse", 0) >= 2):
             out.append({"sev": 1, "kind": "cube_slight", "title": f"Куб немного вытянут — на {pct}%", "text": "Небольшая неточность, но её видно. " + how, "marks": marks})
+    elif r.get("boxes") and len(r["boxes"]) > 1:
+        for k, bx in enumerate(r["boxes"]):
+            db = np.array(bx["dims"])
+            txt = " : ".join(f"{x:.2f}".replace(".", ",") for x in sorted(db / db.min()))
+            out.append({"sev": 0, "kind": "proportions", "title": f"Коробка {k + 1}: пропорции {txt}", "text": "Длины рёбер коробки в пространстве (по перспективе рисунка).", "marks": {}})
     else:
         txt = " : ".join(f"{x:.2f}".replace(".", ",") for x in sorted(d / d.min()))
         out.append({"sev": 0, "kind": "proportions", "title": f"Пропорции {txt}", "text": "Длины рёбер предмета в пространстве (по перспективе рисунка).", "marks": {}})

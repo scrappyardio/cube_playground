@@ -61,8 +61,14 @@
     <label class="btn" title="Картинка с диска">Файл…<input id="file" type="file" accept="image/*" hidden></label>
     <label class="btn" title="Выгрузка из Cinema 4D (…_view.json): сравнить рисунок с настоящим предметом">JSON из Cinema 4D…<input id="json" type="file" accept=".json,application/json" hidden></label>
   </div>
+  <div class="grp" role="group" aria-label="Что нарисовано" title="Что нарисовано: так проверка не спутает неверный угол со срезом">
+    <button data-intent="auto" title="Форма выбирается сама: коробка или со срезом">Не знаю</button>
+    <button data-intent="cube" title="Куб: срезы не ищутся, все рёбра должны быть равны">Куб</button>
+    <button data-intent="box" title="Коробка без срезов: неверный угол — ошибка, а не срез">Коробка</button>
+    <button data-intent="cut" title="Коробка со срезанным углом или ребром, клин">Со срезом</button>
+    <button data-intent="boxes" title="Предмет из нескольких коробок (длинная коробка с кубом, стол…): одна камера на все, общие точки схода">Несколько коробок</button>
+  </div>
   <div class="grp">
-    <button id="cube" aria-pressed="false" title="На рисунке куб: проверить, что все рёбра равны">Кубы</button>
     <button id="clean" aria-pressed="false" title="Рисунок аккуратный (одна линия на ребро): проверять строже. Выключено — набросок: двойные штрихи и вынос за угол не считаются ошибкой">Аккуратный рисунок</button>
     <button id="again" class="go" disabled>Разобрать заново</button>
   </div>
@@ -99,16 +105,16 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const S = { slot: "drw", ref: null, drw: null, view: null, cube: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false };
-  try { const c = JSON.parse(localStorage.getItem("sketch3d.ui") || "{}"); S.cube = !!c.cube; S.clean = !!c.clean; Object.assign(S.layers, c.layers || {}); } catch {}
-  const save = () => { try { localStorage.setItem("sketch3d.ui", JSON.stringify({ cube: S.cube, clean: S.clean, layers: S.layers })); } catch {} };
+  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false };
+  try { const c = JSON.parse(localStorage.getItem("sketch3d.ui") || "{}"); S.intent = ["auto", "cube", "box", "cut", "boxes"].includes(c.intent) ? c.intent : c.cube ? "cube" : "auto"; S.clean = !!c.clean; Object.assign(S.layers, c.layers || {}); } catch {}
+  const save = () => { try { localStorage.setItem("sketch3d.ui", JSON.stringify({ intent: S.intent, clean: S.clean, layers: S.layers })); } catch {} };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   function ui() {
     $("slotRef").setAttribute("aria-pressed", S.slot === "ref");
     $("slotDrw").setAttribute("aria-pressed", S.slot === "drw");
     $("refSlot").classList.toggle("sel", S.slot === "ref");
     $("drwSlot").classList.toggle("sel", S.slot === "drw");
-    $("cube").setAttribute("aria-pressed", S.cube);
+    document.querySelectorAll("[data-intent]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.intent === S.intent));
     $("clean").setAttribute("aria-pressed", !!S.clean);
     $("again").disabled = !S.drw || S.busy;
     document.querySelectorAll(".chip").forEach((b) => b.setAttribute("aria-pressed", !!S.layers[b.dataset.l]));
@@ -149,7 +155,7 @@
     $("issues").innerHTML = '<li data-sev="0"><h3>Разбираю…</h3><p>Ищу три направления рёбер, подгоняю предмет и камеру, пробую срезы.</p></li>';
     try {
       const png = await toPNG(S.drw);
-      const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, cube: S.cube, strict: S.clean ? "clean" : "sketch", view: S.view }) });
+      const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, intent: S.intent, strict: S.clean ? "clean" : "sketch", view: S.view }) });
       const j = await rsp.json();
       if (j.error) throw new Error(j.error);
       S.res = j; S.sel = null;
@@ -224,7 +230,7 @@
   $("slotDrw").onclick = () => { S.slot = "drw"; ui(); status("Следующая картинка (⌘V) станет твоим рисунком."); };
   $("refSlot").onclick = () => { S.slot = "ref"; ui(); };
   $("drwSlot").onclick = (e) => { if (!S.drw) { S.slot = "drw"; ui(); } };
-  $("cube").onclick = () => { S.cube = !S.cube; save(); ui(); if (S.drw) analyze(); };
+  document.querySelectorAll("[data-intent]").forEach((b) => (b.onclick = () => { S.intent = b.dataset.intent; save(); ui(); if (S.drw) analyze(); }));
   $("clean").onclick = () => { S.clean = !S.clean; save(); ui(); if (S.drw) analyze(); };
   $("again").onclick = () => analyze();
   document.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { S.layers[b.dataset.l] = !S.layers[b.dataset.l]; save(); ui(); draw(); }));

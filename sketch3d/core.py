@@ -1115,7 +1115,7 @@ def refine(D: Drawing, cands, top=4, wide=12, wedges=3, nfev_mid=80, per_pose=0)
     return x, cst, spec
 
 
-def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses: int = 10 if WIDE else 6):
+def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses: int = 10 if WIDE else 6, force: bool = False):
     """Срезы. Поза коробки, искажённая срезом, — главная беда, поэтому место среза ищется от нескольких поз
     коробки сразу, а выбирается по невязке «коробка + срез», а не голой коробки. Срез принимается, только если
     объясняет рисунок намного лучше и его рёбра нарисованы; затем так же — второй срез."""
@@ -1146,7 +1146,7 @@ def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses
         return new < CUT_GAIN * old and old - new > CUT_ABS
 
     one = (x, cst, spec)
-    one_ok = gains(cst, cost0) and cut_support(D, x, spec) >= CUT_SUPPORT
+    one_ok = force or (gains(cst, cost0) and cut_support(D, x, spec) >= CUT_SUPPORT)
     if max_cuts < 2:
         return one if one_ok else None
     # второй срез ищется всегда: у формы с двумя срезами первый в одиночку часто не даёт нужного выигрыша
@@ -1171,16 +1171,18 @@ def framed_poses(D: Drawing, cube: bool):
     return [q[1] for q in out]
 
 
-def best_model(D: Drawing, cube: bool, inits, allow_cuts: bool = True):
+def best_model(D: Drawing, cube: bool, inits, allow_cuts: bool = True, force_cut: bool = False):
+    """force_cut — пользователь сказал «со срезом»: лучшая форма со срезом, даже если коробка объясняет рисунок
+    не хуже (тогда линии среза, не легшие на неё, — ошибки)."""
     base = fit_spec(D, Spec(cube), inits)
     if base is None:
         return None
     if not allow_cuts:
         return base[:3]
     # рисунок коробкой объяснён — срезы не нужны (дёшево и без лишних гипотез)
-    if base[1] <= 0.02 * len(D.lines) * 9 + 2:
+    if not force_cut and base[1] <= 0.02 * len(D.lines) * 9 + 2:
         return base[:3]
-    cut = try_cuts(D, base, cube, framed=framed_poses(D, cube))
+    cut = try_cuts(D, base, cube, framed=framed_poses(D, cube), force=force_cut)
     if cut is not None:
         BEST_BASE[D.path] = base[:3]  # для проверки двусмысленности «срез или угол не на месте»
         return cut
@@ -1255,16 +1257,19 @@ def bad_lines(D: Drawing, A, B, strict: str | None = None):
 
 
 # ---------- разбор ----------
-def analyze(path: str, cuts: bool = True, cube_intent: bool = False, strict: str | None = None) -> dict:
+INTENTS = ("auto", "cube", "box", "cut", "boxes")  # что нарисовано: не знаю / куб / коробка / со срезом / несколько коробок
+
+
+def analyze(path: str, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto") -> dict:
     """Разбор листа. Один предмет — его разбор; несколько (у каждого своя камера: на учебном листе кубы
     рисуют с разных точек) — {"objects": [разбор каждого], ...}."""
     D = load(path)
     objs = split(D)
     if len(objs) == 1:
-        return analyze_drawing(D, cuts, cube_intent, strict)
+        return analyze_drawing(D, cuts, cube_intent, strict, intent)
     res = []
     for O in objs:
-        r = analyze_drawing(O, cuts, cube_intent, strict)
+        r = analyze_drawing(O, cuts, cube_intent, strict, intent)
         pts = np.array([p for l in O.lines for p in (l["a"], l["b"])])
         r["bbox"] = [pts.min(0).tolist(), pts.max(0).tolist()]
         res.append(r)
@@ -1276,17 +1281,77 @@ def objects_of(r: dict) -> list:
     return r["objects"] if "objects" in r else [r]
 
 
-def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None) -> dict:
+def analyze_boxes(D: Drawing, inits, strict, out: dict) -> dict:
+    """Несколько коробок с одной камерой (multi.py): общий поворот и объектив, у каждой коробки свои размеры."""
+    from sketch3d.multi import fit_multi, single
+
+    base = fit_spec(D, Spec(False), inits)
+    if base is None:
+        out["error"] = "no-fit"
+        return out
+    poses = [base[0]] + [q[1] for q in base[3]] + framed_poses(D, False)
+    K, x, cost, M = fit_multi(D, poses)
+    prs = M.project(x)
+    A = np.vstack([pr[0] for pr in prs])
+    B = np.vstack([pr[1] for pr in prs])
+    vis = np.concatenate([pr[2] for pr in prs])
+    P = np.vstack([pr[3] for pr in prs])
+    box_of = np.concatenate([[k] * len(pr[0]) for k, pr in enumerate(prs)])
+    boxes = []
+    for k in range(K):
+        d, R, t, f, p = unpack(single(x, k), Spec(False))
+        boxes.append({"dims": d.tolist(), "ratio": float(d.max() / d.min())})
+    d, R, t, f, p = unpack(single(x, 0), Spec(False))
+    tol = max(5.0, 0.025 * D.size)
+    missing = []
+    for k in range(len(A)):
+        if not vis[k]:
+            continue
+        q = A[k] + (B[k] - A[k]) * np.linspace(0.15, 0.85, 15)[:, None]
+        cov = float((sample_dt(D.dt, q) <= tol).mean())
+        if cov < 0.5:
+            missing.append({"edge": k, "cover": cov, "a": A[k].tolist(), "b": B[k].tolist()})
+    out.update(
+        kind="boxes" if K > 1 else "box",
+        boxes=boxes,
+        box_of=box_of.tolist(),
+        cost=cost,
+        dims=boxes[0]["dims"],
+        ratio=boxes[0]["ratio"],
+        f=float(f),
+        p=p.tolist(),
+        R=R.tolist(),
+        P=P.tolist(),
+        A=A.tolist(),
+        B=B.tolist(),
+        visible=vis.tolist(),
+        bad=bad_lines(D, A, B, strict),
+        missing=missing,
+        tol=tol,
+        drawn=[[l["a"].tolist(), l["b"].tolist()] for l in D.lines],
+        alt=None,
+        image=[int(D.shape[1]), int(D.shape[0])],
+    )
+    return out
+
+
+def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto") -> dict:
     """Лучшая модель (коробка или со срезом), куб или брусок; ошибки — линии, не легшие на её рёбра.
-    cube_intent — на рисунке задуман куб: срезы не рассматриваются (иначе неверный угол куба можно
-    «объяснить» срезом)."""
-    out = {"lines": len(D.lines), "size": D.size}
+    Что нарисовано (intent): «куб» — срезы не рассматриваются (иначе неверный угол куба можно «объяснить»
+    срезом) и проверяется, что рёбра равны; «коробка» — срезы не рассматриваются; «со срезом» — форма со срезом
+    обязательно; «не знаю» — выбирается само. cube_intent — то же, что intent «куб»."""
+    if cube_intent:
+        intent = "cube"
+    cube_intent = intent == "cube"
+    out = {"lines": len(D.lines), "size": D.size, "intent": intent}
     inits = starts(D)
     if not inits:
         out["error"] = "no-fit"
         return out
+    if intent == "boxes":
+        return analyze_boxes(D, inits, strict, out)
     BEST_BASE.pop(D.path, None)
-    mb = best_model(D, False, inits, allow_cuts=cuts and not cube_intent)
+    mb = best_model(D, False, inits, allow_cuts=cuts and intent not in ("cube", "box"), force_cut=intent == "cut")
     if mb is None:
         out["error"] = "no-fit"
         return out
@@ -1303,7 +1368,7 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
     # двусмысленность: срез принят, но и простая коробка объясняет рисунок, отметив лишь 2–4 линии —
     # это либо срез, либо неверно нарисованный угол; по одной картинке замысел не узнать
     alt = None
-    if spec.cuts and D.path in BEST_BASE:
+    if intent == "auto" and spec.cuts and D.path in BEST_BASE:
         xb, cb, sb = BEST_BASE[D.path]
         prb = project(xb, sb)
         if prb is not None:
