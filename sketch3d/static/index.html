@@ -158,7 +158,8 @@
       const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, intent: S.intent, strict: S.clean ? "clean" : "sketch", view: S.view }) });
       const j = await rsp.json();
       if (j.error) throw new Error(j.error);
-      S.res = j; S.sel = null;
+      // сразу — «как надо» целиком (если есть что исправлять)
+      S.res = j; S.sel = j.issues.length && j.issues[0].kind === "fix_all" ? 0 : null;
       const n2 = j.issues.filter((i) => i.sev >= 2).length;
       status(`${n2 ? "ошибок: " + n2 : "ошибок нет"} · ${j.sec} с`);
     } catch (e) { status("Ошибка разбора: " + e.message); S.res = null; }
@@ -174,6 +175,7 @@
     }
     ul.innerHTML = iss.map((i, k) => `<li data-k="${k}" data-sev="${i.sev}"><h3><span class="tag">${i.sev >= 2 ? "ошибка" : i.sev === 1 ? "заметка" : "сведения"}</span>${esc(i.title)}</h3><p>${esc(i.text)}</p></li>`).join("");
     S.list = iss;
+    document.querySelectorAll("#issues li").forEach((x) => x.classList.toggle("on", +x.dataset.k === S.sel));
   }
   $("issues").addEventListener("click", (e) => {
     const li = e.target.closest("li[data-k]");
@@ -216,6 +218,11 @@
         const m = i.marks || {};
         const o = objs[i.obj || 0] || {};
         if (S.layers.bad) for (const li of m.draw || []) { const [a, b] = o.drawn[li]; svg += seg(a, b, "", `stroke="#d23c3c" stroke-width="${3 * sw}" stroke-linecap="round" opacity="${op}"`); }
+        if (S.layers.fix && sel === i) {
+          // предмет целиком «как надо» — только у выбранного замечания (иначе коробки всех замечаний сливаются)
+          for (const [a, b] of m.box || []) svg += seg(a, b, "", `stroke="#13a36a" stroke-width="${1.8 * sw}" stroke-dasharray="${8 * sw} ${5 * sw}" opacity="0.75"`);
+          for (const [a, b] of m.boxh || []) svg += seg(a, b, "", `stroke="#13a36a" stroke-width="${1 * sw}" stroke-dasharray="${4 * sw} ${4 * sw}" opacity="0.6"`);
+        }
         if (S.layers.fix) {
           for (const [a, b] of m.fix || []) svg += seg(a, b, "", `stroke="${i.kind === "missing" ? "#d9822b" : "#13a36a"}" stroke-width="${2.6 * sw}" stroke-dasharray="${8 * sw} ${5 * sw}" opacity="${op}"`);
           for (const [a, b] of m.arrow || []) svg += seg(a, b, "", `stroke="#d23c3c" stroke-width="${2.4 * sw}" marker-end="url(#arR)" opacity="${op}"`);

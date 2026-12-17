@@ -144,6 +144,34 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
         out.append({"sev": 0, "kind": "proportions", "title": f"Пропорции {txt}", "text": "Длины рёбер предмета в пространстве (по перспективе рисунка).", "marks": {}})
     rank = {"cube": 0, "shape_bad": 0, "corner": 1, "line": 2, "missing": 3}
     out.sort(key=lambda i: (-i["sev"], rank.get(i["kind"], 5)))
+    # «как надо» — предмет целиком при той же камере, проведённый по верным линиям рисунка: в каждом замечании
+    # он виден бледнее (ребро замечания — ярче), а первым пунктом — весь сразу, со всеми неверными линиями и
+    # стрелками, куда сдвинуть углы. Если задуман куб, а нарисован брусок, — как надо куб.
+    vis = r.get("visible", [True] * len(A))
+    Af, Bf, visf = A, B, vis
+    cm = r.get("cube_model")
+    if cube_intent and cm and r.get("not_cube"):
+        Af, Bf, visf = np.array(cm["A"]), np.array(cm["B"]), cm["visible"]
+    box_v = [_seg(a, b) for a, b, v in zip(Af, Bf, visf) if v]
+    box_h = [_seg(a, b) for a, b, v in zip(Af, Bf, visf) if not v]
+    for i in out:
+        if i["sev"] >= 1:
+            i["marks"]["box"], i["marks"]["boxh"] = box_v, box_h
+    errs = [i for i in out if i["sev"] >= 1]
+    if errs:
+        draw_all = sorted({k for i in errs for k in i["marks"].get("draw", [])})
+        arrows = [a for i in errs for a in i["marks"].get("arrow", [])]
+        out.insert(
+            0,
+            {
+                "sev": 0,
+                "kind": "fix_all",
+                "title": "Как надо: предмет целиком",
+                "text": "Зелёный пунктир — предмет при одной камере, проведённый по верным линиям рисунка (тонко — невидимые "
+                "рёбра). Красным — линии, которые с ним расходятся; стрелки — куда сдвинуть углы. Перерисуй красное по пунктиру.",
+                "marks": {"draw": draw_all, "box": box_v, "boxh": box_h, "arrow": arrows},
+            },
+        )
     return out
 
 
@@ -178,5 +206,5 @@ def explain_sheet(r: dict, cube_intent: bool = False) -> list[dict]:
                 i["title"] = f"{k + 1}. {i['title']}"
             out.append(i)
     if len(objs) > 1:
-        out.sort(key=lambda i: (-i["sev"], i["obj"]))
+        out.sort(key=lambda i: (i["kind"] != "fix_all", -i["sev"], i["obj"]))
     return out

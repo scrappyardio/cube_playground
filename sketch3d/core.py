@@ -19,7 +19,7 @@ import hashlib
 import itertools
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -1292,6 +1292,19 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict) -> dict:
     poses = [base[0]] + [q[1] for q in base[3]] + framed_poses(D, False)
     K, x, cost, M = fit_multi(D, poses)
     prs = M.project(x)
+    if REFIT:
+        # «как надо» — без неверных линий (как у одной коробки)
+        A0 = np.vstack([pr[0] for pr in prs])
+        B0 = np.vstack([pr[1] for pr in prs])
+        bad0 = bad_lines(D, A0, B0, strict)
+        drop = {b["line"] for b in bad0}
+        tot = sum(l["len"] for l in D.lines) or 1.0
+        if bad0 and sum(D.lines[k]["len"] for k in drop) <= 0.4 * tot:
+            from sketch3d.multi import MultiFit
+
+            M2 = MultiFit(replace(D, lines=[l for k, l in enumerate(D.lines) if k not in drop]), K)
+            x, _ = M2.run(x, nfev=100)
+            prs = M2.project(x)
     A = np.vstack([pr[0] for pr in prs])
     B = np.vstack([pr[1] for pr in prs])
     vis = np.concatenate([pr[2] for pr in prs])
@@ -1335,6 +1348,20 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict) -> dict:
     return out
 
 
+REFIT = os.environ.get("SK_REFIT", "1") == "1"
+
+
+def refit_without(D: Drawing, x, spec: Spec, bad: list, max_share: float = 0.4):
+    """Подгонка той же формы без неверных линий (если их не больше max_share длины линий рисунка)."""
+    drop = {b["line"] for b in bad}
+    tot = sum(l["len"] for l in D.lines) or 1.0
+    if sum(D.lines[k]["len"] for k in drop) > max_share * tot or len(D.lines) - len(drop) < 6:
+        return None
+    D2 = replace(D, lines=[l for k, l in enumerate(D.lines) if k not in drop])
+    x2, _ = Fit(D2, spec).run(x, stages=(None,), nfev=150)
+    return x2
+
+
 def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto") -> dict:
     """Лучшая модель (коробка или со срезом), куб или брусок; ошибки — линии, не легшие на её рёбра.
     Что нарисовано (intent): «куб» — срезы не рассматриваются (иначе неверный угол куба можно «объяснить»
@@ -1361,10 +1388,20 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
     Fc = Fit(D, spec_c)
     xc0 = x.copy()
     xc, cost_c = Fc.run(xc0, stages=(None,))
-    d, R, t, f, p = unpack(x, spec)
     A, B, vis, P, Pv = project(x, spec)
     tol = max(5.0, 0.025 * D.size)
     bad = bad_lines(D, A, B, strict)
+    if REFIT and bad:
+        # «как надо»: та же форма, подогнанная заново без неверных линий — их вклад в подгонку ограничен, но всё
+        # же тянет коробку к себе; без них она ложится только на верные линии
+        x2 = refit_without(D, x, spec, bad)
+        if x2 is not None:
+            pr2 = project(x2, spec)
+            if pr2 is not None:
+                x = x2
+                A, B, vis, P, Pv = pr2
+                bad = bad_lines(D, A, B, strict)
+    d, R, t, f, p = unpack(x, spec)
     # двусмысленность: срез принят, но и простая коробка объясняет рисунок, отметив лишь 2–4 линии —
     # это либо срез, либо неверно нарисованный угол; по одной картинке замысел не узнать
     alt = None
