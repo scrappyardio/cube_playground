@@ -1226,6 +1226,7 @@ STRICTNESS = {
     "clean": dict(T=0.02, a=1.3, th=3.2, b=0.5),
 }
 STRICT = os.environ.get("SK_STRICT", "sketch")
+EXTRA = float(os.environ.get("SK_EXTRA", "2"))  # линия дальше стольких допусков от всех рёбер — «лишняя»
 
 
 def _wmed(v, w) -> float:
@@ -1276,6 +1277,25 @@ def bad_lines(D: Drawing, A, B, strict: str | None = None):
     return bad
 
 
+def extra_lines(D: Drawing, A, B, bad: list) -> list:
+    """Лишние линии: дальше EXTRA допусков от всех рёбер модели (с выносом за угол) и не отмеченные ошибкой —
+    закорючки, посторонние штрихи, линии, которые модель не объясняет. Их длинные верные соседи по ребру
+    «перевешивают» в общем суждении, поэтому о них — отдельная заметка, а не молчание."""
+    tol = max(5.0, 0.025 * D.size)
+    u_ = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
+    A, B = A - u_ * OVERSHOOT * D.size, B + u_ * OVERSHOOT * D.size
+    done = {b["line"] for b in bad}
+    out = []
+    for k, l in enumerate(D.lines):
+        if k in done:
+            continue
+        q = l["a"] + (l["b"] - l["a"]) * np.linspace(0, 1, 11)[:, None]
+        r = float(seg_dist(q, A, B).min(1).mean())
+        if r > EXTRA * tol:
+            out.append({"line": k, "off": r, "a": l["a"].tolist(), "b": l["b"].tolist()})
+    return out
+
+
 # ---------- разбор ----------
 INTENTS = ("auto", "cube", "box", "cut", "boxes")  # что нарисовано: не знаю / куб / коробка / со срезом / несколько коробок
 
@@ -1286,14 +1306,44 @@ def analyze(path: str, cuts: bool = True, cube_intent: bool = False, strict: str
     D = load(path)
     objs = split(D)
     if len(objs) == 1:
-        return analyze_drawing(D, cuts, cube_intent, strict, intent)
+        r = analyze_drawing(D, cuts, cube_intent, strict, intent)
+        r["unchecked"] = unchecked_ink(D, [r])
+        return r
     res = []
     for O in objs:
         r = analyze_drawing(O, cuts, cube_intent, strict, intent)
         pts = np.array([p for l in O.lines for p in (l["a"], l["b"])])
         r["bbox"] = [pts.min(0).tolist(), pts.max(0).tolist()]
         res.append(r)
-    return {"objects": res, "lines": len(D.lines), "size": D.size, "image": [int(D.shape[1]), int(D.shape[0])]}
+    return {"objects": res, "lines": len(D.lines), "size": D.size, "image": [int(D.shape[1]), int(D.shape[0])], "unchecked": unchecked_ink(D, res)}
+
+
+def unchecked_ink(D: Drawing, objs: list) -> list:
+    """Тушь, которую проверка не учла: не легла ни на одну проверенную линию и ни на одно ребро модели (с выносом
+    за угол). Это штрихи, не распознанные как прямые (кривые, слишком короткие), и отброшенные куски («помарки»).
+    Возвращает рамки заметных мест (от 4% размера рисунка)."""
+    H, W = D.shape
+    cover = np.zeros((H, W), np.uint8)
+    tol = max(4.0, 0.015 * D.size)
+    for o in objs:
+        segs = [(a, b) for a, b in o.get("drawn", [])]
+        if "A" in o:
+            A, B = np.array(o["A"], float), np.array(o["B"], float)
+            u = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
+            A, B = A - u * OVERSHOOT * D.size, B + u * OVERSHOOT * D.size
+            segs += list(zip(A.tolist(), B.tolist()))
+        for a, b in segs:
+            cv2.line(cover, tuple(int(round(v)) for v in a), tuple(int(round(v)) for v in b), 1, 1)
+    dist = cv2.distanceTransform((1 - cover).astype(np.uint8), cv2.DIST_L2, 3)
+    left = ((D.ink > 0) & (dist > tol)).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(left, np.ones((5, 5), np.uint8)), connectivity=8)
+    out = []
+    for i in range(1, n):
+        x, y, w, h, area = st[i]
+        if np.hypot(w, h) >= max(15.0, 0.04 * D.size) and int(left[lab == i].sum()) >= 20:
+            out.append({"bbox": [[float(x), float(y)], [float(x + w), float(y + h)]], "px": int(left[lab == i].sum())})
+    out.sort(key=lambda q: -q["px"])
+    return out[:12]
 
 
 def objects_of(r: dict) -> list:
@@ -1367,7 +1417,8 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict) -> dict:
         A=A.tolist(),
         B=B.tolist(),
         visible=vis.tolist(),
-        bad=bad_lines(D, A, B, strict),
+        bad=(bad_b := bad_lines(D, A, B, strict)),
+        extra=extra_lines(D, A, B, bad_b),
         missing=missing,
         tol=tol,
         drawn=[[l["a"].tolist(), l["b"].tolist()] for l in D.lines],
@@ -1489,6 +1540,7 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         B=B.tolist(),
         visible=vis.tolist(),
         bad=bad,
+        extra=extra_lines(D, np.asarray(A, float), np.asarray(B, float), bad),
         missing=missing,
         tol=tol,
         drawn=[[l["a"].tolist(), l["b"].tolist()] for l in D.lines],

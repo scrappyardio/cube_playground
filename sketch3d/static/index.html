@@ -160,8 +160,10 @@
       if (j.error) throw new Error(j.error);
       // сразу — «как надо» целиком (если есть что исправлять)
       S.res = j; S.sel = j.issues.length && j.issues[0].kind === "fix_all" ? 0 : null;
-      const n2 = j.issues.filter((i) => i.sev >= 2).length;
-      status(`${n2 ? "ошибок: " + n2 : "ошибок нет"} · ${j.sec} с`);
+      // итог не должен выглядеть чистым, если есть заметки: лишние линии, непроверенные места, «чуть мимо»
+      const n2 = j.issues.filter((i) => i.sev >= 2).length,
+        n1 = j.issues.filter((i) => i.sev === 1).length;
+      status(`${n2 ? "ошибок: " + n2 : "ошибок нет"}${n1 ? " · заметок: " + n1 : ""} · ${j.sec} с`);
     } catch (e) { status("Ошибка разбора: " + e.message); S.res = null; }
     S.busy = false; ui(); draw(); list();
   }
@@ -217,6 +219,8 @@
         const op = on ? 1 : 0.15;
         const m = i.marks || {};
         const o = objs[i.obj || 0] || {};
+        for (const [a, b] of m.rect || []) svg += `<rect x="${a[0] - 4 * sw}" y="${a[1] - 4 * sw}" width="${b[0] - a[0] + 8 * sw}" height="${b[1] - a[1] + 8 * sw}" fill="none" stroke="#e08a1e" stroke-width="${2 * sw}" stroke-dasharray="${6 * sw} ${4 * sw}" opacity="${op}"/>`;
+        if (S.layers.bad) for (const li of m.warn || []) { const [a, b] = o.drawn[li]; svg += seg(a, b, "", `stroke="#e08a1e" stroke-width="${3 * sw}" stroke-linecap="round" opacity="${op}"`); }
         if (S.layers.bad) for (const li of m.draw || []) { const [a, b] = o.drawn[li]; svg += seg(a, b, "", `stroke="#d23c3c" stroke-width="${3 * sw}" stroke-linecap="round" opacity="${op}"`); }
         if (S.layers.fix && sel === i) {
           // предмет целиком «как надо» — только у выбранного замечания (иначе коробки всех замечаний сливаются)

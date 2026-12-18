@@ -114,6 +114,19 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
                 "marks": {"draw": [b["line"] for b in mine], "fix": [_seg(A[e], B[e]) for e in edges_k]},
             }
         )
+    # лишние линии: далеко от всех рёбер, но не ошибка по общему суждению ребра — не молчать о них
+    extra = r.get("extra", [])
+    if extra:
+        out.append(
+            {
+                "sev": 1,
+                "kind": "extra",
+                "title": "Лишняя линия: не ложится ни на одно ребро" if len(extra) == 1 else f"Лишние линии ({len(extra)}): не ложатся ни на одно ребро",
+                "text": "Оранжевые линии далеко от всех рёбер предмета: посторонние штрихи, закорючки или линии, которые "
+                "предмет при этой перспективе не объясняет. Если это рёбра — они нарисованы не там; если лишнее — убери.",
+                "marks": {"warn": [e["line"] for e in extra]},
+            }
+        )
     # видимые рёбра без туши
     miss = r.get("missing", [])
     if miss:
@@ -234,4 +247,20 @@ def explain_sheet(r: dict, cube_intent: bool = False) -> list[dict]:
             out.append(i)
     if len(objs) > 1:
         out.sort(key=lambda i: (i["kind"] != "fix_all", -i["sev"], i["obj"]))
+    # тушь, которую проверка не учла: не «верно» и не «ошибка» — об этом надо сказать, а не молчать
+    unk = r.get("unchecked") or []
+    if unk:
+        out.insert(
+            1 if out and out[0]["kind"] == "fix_all" else 0,
+            {
+                "sev": 1,
+                "kind": "unchecked",
+                "title": "Не проверено мест: " + str(len(unk)),
+                "text": "В оранжевых рамках — штрихи, которые проверка не смогла сопоставить ни с одним ребром: кривые, "
+                "слишком короткие, лишние или отброшенные как помарка. Они не считаются ни верными, ни ошибкой. Если это рёбра — "
+                "перерисуй их одной ровной линией и проверь ещё раз.",
+                "marks": {"rect": [u["bbox"] for u in unk]},
+                "obj": 0,
+            },
+        )
     return out
