@@ -1115,6 +1115,24 @@ def refine(D: Drawing, cands, top=4, wide=12, wedges=3, nfev_mid=80, per_pose=0)
     return x, cst, spec
 
 
+WEDGE_DIRECT = os.environ.get("SK_WEDGE", "1") == "1"
+
+
+def wedge_direct(D: Drawing, cube: bool, n_frames: int = 6):
+    """Клин — прямо от троек направлений, а не от позы коробки: у клина коробка «сплющивается» до одной грани, и
+    от неё клин уже не найти. От каждой тройки (поворот и камера) — все 12 положений клина; подгоняются размеры,
+    положение и камера при этом повороте."""
+    jobs = []
+    for _, R, f, p in frames(D, top=10)[:n_frames]:
+        x0 = frame_start(D, R, f, p)
+        for c in ALL_CUTS:
+            if c[0] == "wedge":
+                jobs.append((D.path, x0, Spec(cube, (c,)), [5, 6, 7, 0, 1, 8, 9, 10], 25))
+    if not jobs:
+        return []
+    return [(c, x, j[2]) for (x, c), j in zip(fit_many(D, jobs), jobs)]
+
+
 def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses: int = 10 if WIDE else 6, force: bool = False):
     """Срезы. Поза коробки, искажённая срезом, — главная беда, поэтому место среза ищется от нескольких поз
     коробки сразу, а выбирается по невязке «коробка + срез», а не голой коробки. Срез принимается, только если
@@ -1132,6 +1150,8 @@ def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses
     else:
         for xp in poses:
             groups.append(cut_candidates(D, xp, spec0, cube))
+    if WIDE and WEDGE_DIRECT:
+        groups.append(wedge_direct(D, cube))
     cands = groups if WIDE else [q for g in groups for q in g]
     x, cst, spec = refine(D, cands, **REFINE1)
     if WIDE:
