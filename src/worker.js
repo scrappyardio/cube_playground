@@ -4075,6 +4075,36 @@
         text: "К этим концам рёбер не подходит ни одна линия: угол не замкнут — предмет не дорисован или развалился. Красный кружок — открытый конец; доведи ребро до угла, где оно встречается с соседними рёбрами.",
         lines: [...new Set(openEnds.map((o) => o.line))],
       });
+    // Режим трёх точек: длинная прямая, которая так и не пошла ни в одну из трёх точек схода, — ошибка, а не
+    // «не с чем сравнить» (иначе рисунок, где часть линий никуда не сходится, получал полный балл). Кривые,
+    // эллипсы и короткие штрихи (до 8% рисунка) — не проверяются.
+    if (opt.strict3 !== !1 && vps.length) {
+      // две такие линии одного предмета, сходящиеся в точку на горизонте (допуск вдвое свободнее), — своё
+      // направление (предмет повёрнут иначе, у его рёбер вглубь лишь две линии), а не ошибка
+      let cand = lines.filter((l) => l.state === "free" && !L[l.id].curve && L[l.id].len >= 0.08 * diag),
+        own = new Set();
+      // (пара — с любой линией предмета: вторая линия направления могла случайно попасть в чужую точку)
+      if (res.horizon && res.horizon.defined)
+        for (let l of cand)
+          for (let m of lines) {
+            if (m.id === l.id || m.state === "short" || m.state === "ell" || own.has(l.id)) continue;
+            let A = L[l.id],
+              B = L[m.id];
+            if (compOf[A.id] !== compOf[B.id] || collinear(A, B) || F(A.d, B.d) > 30) continue;
+            onHorizon({ ids: [A.id, B.id] }, res.horizon.hn).max <= (m.state === "free" ? 2 : 1.0) && own.add(A.id);
+          }
+      for (let l of cand) {
+        if (own.has(l.id)) continue;
+        let c = pick(L[l.id], vps),
+          P = res.vps[c.k];
+        if (!P) continue;
+        Object.assign(l, { vp: c.k, r: c.r, ang: (Math.asin(c.s) * 180) / Math.PI, state: "err", strict: !0 });
+        let [piv, oth] = nearEnd(l.a, l.id) <= nearEnd(l.b, l.id) ? [l.a, l.b] : [l.b, l.a],
+          dir = P.pt ? bt([P.pt[0] - piv[0], P.pt[1] - piv[1]]) : P.dir;
+        (oth[0] - piv[0]) * dir[0] + (oth[1] - piv[1]) * dir[1] < 0 && (dir = [-dir[0], -dir[1]]);
+        l.fix = { p: piv, q: [piv[0] + dir[0] * l.len, piv[1] + dir[1] * l.len] };
+      }
+    }
     let errs = lines.filter((l) => l.state === "err"),
       errFam3 = errs.filter((l) => l.fam3),
       errMiss = errs.filter((l) => !l.strict && !l.fam3),
@@ -4149,7 +4179,17 @@
     };
     // балл: доля длины линий без ошибок, минус точки схода не на горизонте и перекос
     let pen = res.issues.reduce((g, i) => g + (i.kind === "offhor" ? (i.sev === 2 ? 10 : 4) : i.kind === "vert3" ? 12 : i.kind === "lens" ? 4 : i.kind === "ellipse" ? (i.sev === 2 ? 6 : 2) : i.kind === "cube" || i.kind === "camera" ? (i.sev === 2 ? 12 : 4) : i.kind === "open" ? Math.min(20, 8 * i.lines.length) : 0), 0);
-    res.score = res.vps.length ? Math.max(0, Math.round(100 * (1 - (errLen + 0.25 * warnLen) / useLen) - pen)) : null;
+    // непроверенные линии (ни в одну точку схода и не ошибка — кривые, обрывки) тоже не «верно»: полбалла
+    let freeLen = lines.filter((l) => l.state === "free").reduce((g, l) => g + l.len, 0);
+    res.score = res.vps.length ? Math.max(0, Math.round(100 * (1 - (errLen + 0.25 * warnLen + 0.5 * freeLen) / useLen) - pen)) : null;
+    freeLen >= 0.04 * useLen &&
+      res.issues.push({
+        sev: 1,
+        kind: "unchecked",
+        title: `${res.stats.free} ${plural(res.stats.free, "линия не проверена", "линии не проверены", "линий не проверено")}`,
+        text: "Серые линии не удалось сравнить ни с одной точкой схода: это кривые, обрывки или линии, которые не идут ни в одну из найденных точек. Они не считаются верными и снижают балл. Если это рёбра — проверь, куда они должны сходиться.",
+        lines: lines.filter((l) => l.state === "free").map((l) => l.id),
+      });
     opt.boxes !== !1 && wholeBoxes(strokes, opt, res, raw.length);
     return (res.ms = zt() - t0), res;
   }
