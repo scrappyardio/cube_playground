@@ -26,6 +26,7 @@ from sketch3d.geometry import box_planes, build  # noqa: E402
 from sketch3d.synth import H, W, draw, visibility  # noqa: E402
 
 ERRORS = ["none", "corner", "edge", "camera"]
+OCCLUDE = os.environ.get("SK_SYNTH_OCC", "1") == "1"  # рёбра, закрытые другой коробкой, — как невидимые
 
 
 def box_at(d, c, Ry=None):
@@ -111,6 +112,23 @@ def make(rng, error=None):
         P = cam.project(X)
         _, ev = visibility(poly, Rw, cam)
         boxes.append({"poly": poly, "P": P, "ev": ev})
+    if OCCLUDE:
+        # ребро, больше чем наполовину закрытое другой коробкой, рисуется как невидимое (пунктиром, тонко или никак)
+        from sketch3d.multi import occluded
+
+        rot = [Rw, Rw @ (Ry if Ry is not None else np.eye(3))]
+        geo = [
+            {"R": cam.R @ rot[0], "t": cam.to_cam((np.zeros(3) @ Rw.T)[None])[0], "d": np.asarray(dA, float)},
+            {"R": cam.R @ rot[1], "t": cam.to_cam((c @ Rw.T)[None])[0], "d": np.asarray(dB, float)},
+        ]
+        for n, bx in enumerate(boxes):
+            Xc = cam.to_cam(bx["poly"].V @ Rw.T)
+            for m, (i, j, *_r) in enumerate(bx["poly"].edges):
+                if not bx["ev"][m]:
+                    continue
+                Q = Xc[i] + (Xc[j] - Xc[i]) * np.linspace(0.1, 0.9, 9)[:, None]
+                if occluded(Q, geo, n).mean() >= 0.5:
+                    bx["ev"][m] = False
     span = float(np.linalg.norm(np.ptp(np.vstack([b["P"] for b in boxes]), 0)))
     err = {"type": str(error)}
     bend = None

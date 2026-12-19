@@ -23,6 +23,61 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sketch3d import core  # noqa: E402
 from sketch3d.core import EDGE_T, MAX_EDGES, Fit, Spec, sample_dt, seg_dist  # noqa: E402
 
+OCC = os.environ.get("SK_OCC", "1") == "1"  # учитывать, что одна коробка закрывает рёбра другой
+
+_SIGNS = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)], float)
+_EDGES = [(i, j) for i in range(8) for j in range(i + 1, 8) if np.sum(_SIGNS[i] != _SIGNS[j]) == 1]
+
+
+def box3d(xs):
+    """Коробка (без срезов) по параметрам одной коробки core: рёбра на картинке и в координатах камеры, видимость
+    рёбер (по своим граням), вершины на картинке, поворот, положение и размеры."""
+    d, R, t, f, p = core.unpack(xs, Spec(False))
+    V = _SIGNS * d / 2
+    Xc = V @ R.T + t
+    if (Xc[:, 2] <= 1e-6).any():
+        return None
+    P2 = p + f * Xc[:, :2] / Xc[:, 2:3]
+    # грань (ось a, знак s) видна, если глаз (начало координат камеры) с её внешней стороны
+    fv = {}
+    for a in range(3):
+        for sgn in (-1, 1):
+            n = np.zeros(3)
+            n[a] = sgn
+            c = n * d / 2
+            fv[(a, sgn)] = float((R @ n) @ (-(R @ c + t))) > 0
+    vis = []
+    for i, j in _EDGES:
+        ax = int(np.argmax(_SIGNS[i] != _SIGNS[j]))
+        others = [b for b in range(3) if b != ax]
+        vis.append(any(fv[(b, int(_SIGNS[i][b]))] for b in others))
+    I = np.array([e[0] for e in _EDGES])
+    J = np.array([e[1] for e in _EDGES])
+    return {"A": P2[I], "B": P2[J], "vis": np.array(vis), "A3": Xc[I], "B3": Xc[J], "P": P2, "R": R, "t": t, "d": d}
+
+
+def occluded(Q3, boxes, skip):
+    """Какие точки Q3 (координаты камеры) закрыты другими коробками: луч от глаза к точке проходит через коробку."""
+    occ = np.zeros(len(Q3), bool)
+    for j, bx in enumerate(boxes):
+        if j == skip or bx is None:
+            continue
+        R, t, h = bx["R"], bx["t"], bx["d"] / 2
+        o = -(R.T @ t)  # глаз в координатах коробки
+        dv = Q3 @ R  # направление луча (точка при s = 1) в координатах коробки
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t1 = (-h[None] - o[None]) / dv
+            t2 = (h[None] - o[None]) / dv
+        lo = np.where(np.isnan(t1), -np.inf, np.minimum(t1, t2))
+        hi = np.where(np.isnan(t1), np.inf, np.maximum(t1, t2))
+        # луч параллелен граням и снаружи плиты — не пересекает
+        out_slab = (np.abs(dv) < 1e-12) & ((o[None] < -h[None]) | (o[None] > h[None]))
+        tmin, tmax = lo.max(1), hi.min(1)
+        hit = (tmax > tmin) & (tmin > 1e-6) & (tmin < 1 - 2e-3) & ~out_slab.any(1)
+        occ |= hit
+    return occ
+
+
 G = 6  # общие параметры: поворот (3), log f, точка взгляда (2)
 B = 5  # на коробку: log a, log b, положение (3)
 MAX_BOXES = 3
@@ -54,30 +109,43 @@ class MultiFit:
         f0 = self.F[0]
         self.drawn, self.w_drawn, self.p0 = f0.drawn, f0.w_drawn, f0.p0
 
+    def boxes(self, x):
+        return [box3d(single(x, k, self.own, self.K)) for k in range(self.K)]
+
     def project(self, x):
+        """Для каждой коробки: (A, B, видимость, вершины, видимость вершин) — как core.project; видимость учитывает,
+        что ребро закрыто другой коробкой (больше половины точек — за ней)."""
+        bxs = self.boxes(x)
         out = []
-        for k in range(self.K):
-            xs = single(x, k, self.own, self.K)
-            F = self.F[k]
-            if getattr(F, "topo", None) is None or not F.topo.matches(xs):
-                F.topo = core.Topo(xs, F.spec)
-            pr = F.topo.project(xs) if F.topo.ok else core.project(xs, F.spec)
-            out.append(pr)
+        for k, bx in enumerate(bxs):
+            if bx is None:
+                out.append(None)
+                continue
+            vis = bx["vis"].copy()
+            if OCC and self.K > 1:
+                Q = bx["A3"][:, None, :] + (bx["B3"] - bx["A3"])[:, None, :] * EDGE_T[None, :, None]
+                occ = occluded(Q.reshape(-1, 3), bxs, k).reshape(len(vis), -1)
+                vis &= occ.mean(1) < 0.5
+            out.append((bx["A"], bx["B"], vis, bx["P"], np.ones(len(bx["P"]), bool)))
         return out
 
     def residuals(self, x):
-        prs = self.project(x)
+        bxs = self.boxes(x)
         n1 = MAX_EDGES * len(EDGE_T)
         r1 = np.zeros(n1 * self.K)
         AA, BB = [], []
-        for k, pr in enumerate(prs):
-            if pr is None:
+        for k, bx in enumerate(bxs):
+            if bx is None:
                 r1[k * n1 : (k + 1) * n1] = 50.0
                 continue
-            A, Bv, vis, _, _ = pr
+            A, Bv, vis = bx["A"], bx["B"], bx["vis"]
             ne = min(len(A), MAX_EDGES)
             Q = A[:ne, None, :] + (Bv[:ne] - A[:ne])[:, None, :] * EDGE_T[None, :, None]
-            v = np.minimum(sample_dt(self.D.dt, Q.reshape(-1, 2)) / self.s, self.cap).reshape(ne, -1) * vis[:ne, None]
+            w = np.repeat(vis[:ne, None], len(EDGE_T), 1).astype(float)
+            if OCC and self.K > 1:
+                Q3 = bx["A3"][:ne, None, :] + (bx["B3"] - bx["A3"])[:ne, None, :] * EDGE_T[None, :, None]
+                w *= ~occluded(Q3.reshape(-1, 3), bxs, k).reshape(ne, -1)
+            v = np.minimum(sample_dt(self.D.dt, Q.reshape(-1, 2)) / self.s, self.cap).reshape(ne, -1) * w
             r1[k * n1 : k * n1 + ne * len(EDGE_T)] = v.ravel()
             AA.append(A)
             BB.append(Bv)

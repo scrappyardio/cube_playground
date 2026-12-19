@@ -1369,7 +1369,8 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict) -> dict:
 
         own = own_camera(D, x, K, cost)
         for o in own:
-            o["flag"] = bool(o["ratio"] < OWN_RATIO and o["gain"] > OWN_GAIN and o["angle"] > OWN_ANGLE)
+            # заметно лучше по сумме или в разы лучше при маленькой невязке (аккуратный рисунок, мало линий)
+            o["flag"] = bool(o["angle"] > OWN_ANGLE and ((o["ratio"] < OWN_RATIO and o["gain"] > OWN_GAIN) or (o["ratio"] < OWN_RATIO2 and o["gain"] > OWN_GAIN2)))
     if REFIT:
         # «как надо» — без неверных линий (как у одной коробки)
         A0 = np.vstack([pr[0] for pr in prs])
@@ -1434,6 +1435,7 @@ REFIT = os.environ.get("SK_REFIT", "1") == "1"
 OWN_RATIO = float(os.environ.get("SK_OWN_RATIO", "0.8"))
 OWN_GAIN = float(os.environ.get("SK_OWN_GAIN", "10"))
 OWN_ANGLE = float(os.environ.get("SK_OWN_ANGLE", "3"))
+OWN_RATIO2, OWN_GAIN2 = 0.5, 3.0  # или: в 2 раза лучше и хотя бы на 3
 
 
 def refit_without(D: Drawing, x, spec: Spec, bad: list, max_share: float = 0.4):
