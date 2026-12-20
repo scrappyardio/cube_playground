@@ -1458,6 +1458,77 @@ def refit_without(D: Drawing, x, spec: Spec, bad: list, max_share: float = 0.4):
     return x2
 
 
+class DropFit(Fit):
+    """Подгонка без части рисунка: линии drop не тянут модель, рёбра модели drop_edges не ищут под собой тушь."""
+
+    def __init__(self, D, spec, drop=(), drop_edges=()):
+        super().__init__(D, spec)
+        n = 9
+        self.w_drawn = self.w_drawn.copy()
+        for k in drop:
+            self.w_drawn[k * n : (k + 1) * n] = 0.0
+        self.drop_edges = [e for e in drop_edges if e < MAX_EDGES]
+
+    def residuals(self, x):
+        r = super().residuals(x)
+        for e in self.drop_edges:
+            r[e * len(EDGE_T) : (e + 1) * len(EDGE_T)] = 0.0
+        return r
+
+
+LOO = os.environ.get("SK_LOO", "1") == "1"
+LOO_GAIN = float(os.environ.get("SK_LOO_GAIN", "0.5"))  # без «виноватой» части невязка остального падает хотя бы вдвое
+
+
+def loo_search(D: Drawing, x, spec: Spec, strict=None):
+    """Ошибка, которую модель «поглотила» (подстроила камеру так, что ни одна линия не вышла за допуск): по очереди
+    убрать из подгонки одно ребро (его штрихи и само ребро) или один угол (три его ребра) и подогнать заново. Если
+    без этой части остальной рисунок сходится намного лучше и её штрихи теперь явно мимо модели — это ошибка.
+    Возвращает (x, неверные линии) лучшей такой гипотезы или None."""
+    pr = project(x, spec)
+    if pr is None:
+        return None
+    A, B, vis, P, _ = pr
+    # штрихи по рёбрам (как в bad_lines)
+    u_ = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
+    A2, B2 = A - u_ * OVERSHOOT * D.size, B + u_ * OVERSHOOT * D.size
+    by: dict = {}
+    for k, l in enumerate(D.lines):
+        q = np.array([l["a"] + (l["b"] - l["a"]) * u for u in np.linspace(0, 1, 11)])
+        by.setdefault(int(np.argmin(seg_dist(q, A2, B2).mean(0))), []).append(k)
+    tot = sum(l["len"] for l in D.lines) or 1.0
+    # гипотезы: ребро; угол (рёбра, сходящиеся в вершине)
+    vid = lambda p: int(np.argmin(np.linalg.norm(P - p, axis=1)))  # noqa: E731
+    ends = [(vid(A[e]), vid(B[e])) for e in range(len(A))]
+    hyps = [[e] for e in range(len(A)) if vis[e] and e in by]
+    for v in range(len(P)):
+        es = [e for e in range(len(A)) if v in ends[e] and vis[e] and e in by]
+        if len(es) >= 2:
+            hyps.append(es)
+    best = None
+    for es in hyps:
+        drop = [k for e in es for k in by[e]]
+        if sum(D.lines[k]["len"] for k in drop) > 0.35 * tot or len(D.lines) - len(drop) < 6:
+            continue
+        F = DropFit(D, spec, drop, es)
+        c0 = F.cost(x)
+        xe, ce = F.run(x, stages=(None,), nfev=60)
+        if not (ce < LOO_GAIN * c0):
+            continue
+        pe = project(xe, spec)
+        if pe is None:
+            continue
+        bad = bad_lines(D, pe[0], pe[1], strict)
+        hit = [b for b in bad if b["line"] in set(drop)]
+        if not hit:
+            continue
+        if best is None or ce / c0 < best[0]:
+            best = (ce / c0, xe, bad)
+    if best is None:
+        return None
+    return best[1], best[2]
+
+
 def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None) -> dict:
     """Лучшая модель (коробка или со срезом), куб или брусок; ошибки — линии, не легшие на её рёбра.
     Что нарисовано (intent): «куб» — срезы не рассматриваются (иначе неверный угол куба можно «объяснить»
@@ -1508,6 +1579,12 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
                 x = x2
                 A, B, vis, P, Pv = pr2
                 bad = bad_lines(D, A, B, strict)
+    if LOO and not bad and not anchor_info and not spec.cuts:
+        # ничего не выбилось — не поглотила ли модель ошибку?
+        lo = loo_search(D, x, spec, strict)
+        if lo is not None:
+            x, bad = lo
+            A, B, vis, P, Pv = project(x, spec)
     d, R, t, f, p = unpack(x, spec)
     # двусмысленность: срез принят, но и простая коробка объясняет рисунок, отметив лишь 2–4 линии —
     # это либо срез, либо неверно нарисованный угол; по одной картинке замысел не узнать

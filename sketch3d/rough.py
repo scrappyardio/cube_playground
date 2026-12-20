@@ -46,11 +46,21 @@ def rough(tr, size, rng):
     diag = float(np.hypot(*np.ptp(P, 0)))
     hidden = tr["hidden_style"]
     width = rng.uniform(1.0, 2.5)
-    for e in tr["edges"]:
+    err = tr.get("error", {})
+    for n, e in enumerate(tr["edges"]):
         vis = e["visible"]
         if not vis and hidden == "omit":
             continue
         a, b = P[e["i"]], P[e["j"]]
+        if err.get("type") == "edge" and err.get("edge") == n:
+            # ошибка «ребро мимо»: в P её нет (там верные вершины) — ребро от опорного конца к повёрнутой точке,
+            # как в synth.py
+            piv = err["pivot"]
+            oth = e["j"] if piv == e["i"] else e["i"]
+            ang = np.radians(err["angle"])
+            d = P[oth] - P[piv]
+            bent = P[piv] + np.array([np.cos(ang) * d[0] - np.sin(ang) * d[1], np.sin(ang) * d[0] + np.cos(ang) * d[1]])
+            a, b = (P[piv], bent) if piv == e["i"] else (bent, P[piv])
         u = (b - a) / (np.linalg.norm(b - a) + 1e-9)
         nrm = np.array([-u[1], u[0]])
         tone = 30 if vis else (120 if hidden == "solid" else 60)
