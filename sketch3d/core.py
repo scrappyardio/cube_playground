@@ -1300,18 +1300,18 @@ def extra_lines(D: Drawing, A, B, bad: list) -> list:
 INTENTS = ("auto", "cube", "box", "cut", "boxes")  # что нарисовано: не знаю / куб / коробка / со срезом / несколько коробок
 
 
-def analyze(path: str, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto") -> dict:
+def analyze(path: str, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None) -> dict:
     """Разбор листа. Один предмет — его разбор; несколько (у каждого своя камера: на учебном листе кубы
     рисуют с разных точек) — {"objects": [разбор каждого], ...}."""
     D = load(path)
     objs = split(D)
     if len(objs) == 1:
-        r = analyze_drawing(D, cuts, cube_intent, strict, intent)
+        r = analyze_drawing(D, cuts, cube_intent, strict, intent, anchors=[a[1] for a in (anchors or []) if a[0] == 0])
         r["unchecked"] = unchecked_ink(D, [r])
         return r
     res = []
-    for O in objs:
-        r = analyze_drawing(O, cuts, cube_intent, strict, intent)
+    for oi, O in enumerate(objs):
+        r = analyze_drawing(O, cuts, cube_intent, strict, intent, anchors=[a[1] for a in (anchors or []) if a[0] == oi])
         pts = np.array([p for l in O.lines for p in (l["a"], l["b"])])
         r["bbox"] = [pts.min(0).tolist(), pts.max(0).tolist()]
         res.append(r)
@@ -1449,7 +1449,7 @@ def refit_without(D: Drawing, x, spec: Spec, bad: list, max_share: float = 0.4):
     return x2
 
 
-def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto") -> dict:
+def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None) -> dict:
     """Лучшая модель (коробка или со срезом), куб или брусок; ошибки — линии, не легшие на её рёбра.
     Что нарисовано (intent): «куб» — срезы не рассматриваются (иначе неверный угол куба можно «объяснить»
     срезом) и проверяется, что рёбра равны; «коробка» — срезы не рассматриваются; «со срезом» — форма со срезом
@@ -1463,7 +1463,10 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         out["error"] = "no-fit"
         return out
     if intent == "boxes":
-        return analyze_boxes(D, inits, strict, out)
+        out = analyze_boxes(D, inits, strict, out)
+        if anchors:
+            out["anchor"] = {"lines": list(anchors), "unsupported": True}
+        return out
     BEST_BASE.pop(D.path, None)
     mb = best_model(D, False, inits, allow_cuts=cuts and intent not in ("cube", "box"), force_cut=intent == "cut")
     if mb is None:
@@ -1475,10 +1478,21 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
     Fc = Fit(D, spec_c)
     xc0 = x.copy()
     xc, cost_c = Fc.run(xc0, stages=(None,))
+    anchor_info = None
+    if anchors:
+        # опорные рёбра: сначала — согласованы ли они сами; затем весь рисунок — относительно них
+        from sketch3d.anchor import check as anchor_check
+
+        xa, anchor_info = anchor_check(D, spec, anchors, inits, x_guess=x, strict=strict or STRICT)
+        if xa is not None and project(xa, spec) is not None:
+            x = xa
     A, B, vis, P, Pv = project(x, spec)
     tol = max(5.0, 0.025 * D.size)
     bad = bad_lines(D, A, B, strict)
-    if REFIT and bad:
+    if anchor_info:
+        used = set(anchor_info["used"])
+        bad = [b for b in bad if b["line"] not in used]  # опорные — верны по определению
+    if REFIT and bad and not anchor_info:
         # «как надо»: та же форма, подогнанная заново без неверных линий — их вклад в подгонку ограничен, но всё
         # же тянет коробку к себе; без них она ложится только на верные линии
         x2 = refit_without(D, x, spec, bad)
@@ -1542,7 +1556,8 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         B=B.tolist(),
         visible=vis.tolist(),
         bad=bad,
-        extra=extra_lines(D, np.asarray(A, float), np.asarray(B, float), bad),
+        anchor=anchor_info,
+        extra=[e for e in extra_lines(D, np.asarray(A, float), np.asarray(B, float), bad) if not anchor_info or e["line"] not in set(anchor_info["used"])],
         missing=missing,
         tol=tol,
         drawn=[[l["a"].tolist(), l["b"].tolist()] for l in D.lines],

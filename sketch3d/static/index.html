@@ -72,6 +72,11 @@
     <button id="clean" aria-pressed="false" title="Рисунок аккуратный (одна линия на ребро): проверять строже. Выключено — набросок: двойные штрихи и вынос за угол не считаются ошибкой">Аккуратный рисунок</button>
     <button id="again" class="go" disabled>Разобрать заново</button>
   </div>
+  <div class="grp" role="group" aria-label="Опорные рёбра">
+    <button id="pick" aria-pressed="false" disabled title="Щёлкай по линиям рисунка, в которых уверен: сначала проверится, могут ли они быть рёбрами одного предмета, потом весь рисунок — по ним">Опорные рёбра</button>
+    <button id="byAnchor" class="go" disabled>Проверить по опоре</button>
+    <button id="clearAnchor" disabled title="Убрать опору">×</button>
+  </div>
   <span id="status"></span>
 </div>
 <main>
@@ -93,7 +98,7 @@
       <i style="border-color:var(--ok);border-top-style:dashed"></i><span>восстановленный предмет (тонко — невидимые рёбра)</span>
       <i style="border-color:var(--bad)"></i><span>неверная линия рисунка</span>
       <i style="border-color:#13a36a;border-top-style:dashed;border-top-width:4px"></i><span>как надо</span>
-      <i style="border-color:var(--ref)"></i><span>настоящий предмет из Cinema 4D (если приложен JSON)</span>
+      <i style="border-color:var(--ref)"></i><span>опорные рёбра (толстые) · настоящий предмет из Cinema 4D (если приложен JSON)</span>
     </div>
   </section>
   <aside class="card">
@@ -105,7 +110,7 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false };
+  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false };
   try { const c = JSON.parse(localStorage.getItem("sketch3d.ui") || "{}"); S.intent = ["auto", "cube", "box", "cut", "boxes"].includes(c.intent) ? c.intent : c.cube ? "cube" : "auto"; S.clean = !!c.clean; Object.assign(S.layers, c.layers || {}); } catch {}
   const save = () => { try { localStorage.setItem("sketch3d.ui", JSON.stringify({ intent: S.intent, clean: S.clean, layers: S.layers })); } catch {} };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -117,6 +122,11 @@
     document.querySelectorAll("[data-intent]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.intent === S.intent));
     $("clean").setAttribute("aria-pressed", !!S.clean);
     $("again").disabled = !S.drw || S.busy;
+    $("pick").disabled = !S.res || S.busy;
+    $("pick").setAttribute("aria-pressed", S.picking);
+    $("byAnchor").disabled = !S.anchors.length || S.busy;
+    $("byAnchor").textContent = S.anchors.length ? `Проверить по опоре (${S.anchors.length})` : "Проверить по опоре";
+    $("clearAnchor").disabled = !S.anchors.length || S.busy;
     document.querySelectorAll(".chip").forEach((b) => b.setAttribute("aria-pressed", !!S.layers[b.dataset.l]));
   }
   function status(t, spin) { $("status").innerHTML = (spin ? '<span class="spin"></span> ' : "") + esc(t); }
@@ -126,7 +136,7 @@
       $("refSlot").innerHTML = `<div class="stage"><img src="${url}" alt="Референс"></div>`;
       S.slot = "drw";
     } else {
-      S.res = null; S.sel = null;
+      S.res = null; S.sel = null; S.anchors = []; S.picking = false;
       draw();
       analyze();
     }
@@ -155,7 +165,7 @@
     $("issues").innerHTML = '<li data-sev="0"><h3>Разбираю…</h3><p>Ищу три направления рёбер, подгоняю предмет и камеру, пробую срезы.</p></li>';
     try {
       const png = await toPNG(S.drw);
-      const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, intent: S.intent, strict: S.clean ? "clean" : "sketch", view: S.view }) });
+      const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, anchors: S.useAnchors ? S.anchors : [], intent: S.intent, strict: S.clean ? "clean" : "sketch", view: S.view }) });
       const j = await rsp.json();
       if (j.error) throw new Error(j.error);
       // сразу — «как надо» целиком (если есть что исправлять)
@@ -220,6 +230,7 @@
         const m = i.marks || {};
         const o = objs[i.obj || 0] || {};
         for (const [a, b] of m.rect || []) svg += `<rect x="${a[0] - 4 * sw}" y="${a[1] - 4 * sw}" width="${b[0] - a[0] + 8 * sw}" height="${b[1] - a[1] + 8 * sw}" fill="none" stroke="#e08a1e" stroke-width="${2 * sw}" stroke-dasharray="${6 * sw} ${4 * sw}" opacity="${op}"/>`;
+        for (const li of m.anchor || []) { const [a, b] = o.drawn[li]; svg += seg(a, b, "", `stroke="#2b6fd6" stroke-width="${3.5 * sw}" stroke-linecap="round" opacity="${op}"`); }
         if (S.layers.bad) for (const li of m.warn || []) { const [a, b] = o.drawn[li]; svg += seg(a, b, "", `stroke="#e08a1e" stroke-width="${3 * sw}" stroke-linecap="round" opacity="${op}"`); }
         if (S.layers.bad) for (const li of m.draw || []) { const [a, b] = o.drawn[li]; svg += seg(a, b, "", `stroke="#d23c3c" stroke-width="${3 * sw}" stroke-linecap="round" opacity="${op}"`); }
         if (S.layers.fix && sel === i) {
@@ -233,6 +244,11 @@
         }
       });
     }
+    // опорные рёбра — синим (выбранные сейчас и из замечаний)
+    if (r) {
+      const objsA = r.objects || [r];
+      for (const [oi, li] of S.anchors) { const o = objsA[oi]; if (o && o.drawn && o.drawn[li]) { const [a, b] = o.drawn[li]; svg += seg(a, b, "", `stroke="#2b6fd6" stroke-width="${4 * sw}" stroke-linecap="round" opacity="0.85"`); } }
+    }
     const defs = `<defs><marker id="arR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d23c3c"/></marker><marker id="arB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2b6fd6"/></marker></defs>`;
     slot.innerHTML = `<div class="stage"><img src="${S.drw}" alt="Мой рисунок" style="opacity:${r ? 0.55 : 1}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${defs}${svg}</svg></div>`;
   }
@@ -243,7 +259,29 @@
   $("drwSlot").onclick = (e) => { if (!S.drw) { S.slot = "drw"; ui(); } };
   document.querySelectorAll("[data-intent]").forEach((b) => (b.onclick = () => { S.intent = b.dataset.intent; save(); ui(); if (S.drw) analyze(); }));
   $("clean").onclick = () => { S.clean = !S.clean; save(); ui(); if (S.drw) analyze(); };
-  $("again").onclick = () => analyze();
+  $("again").onclick = () => { S.useAnchors = false; analyze(); };
+  // опорные рёбра: щелчок по рисунку — ближайшая найденная линия (любого предмета листа)
+  $("pick").onclick = () => { S.picking = !S.picking; ui(); draw(); status(S.picking ? "Щёлкай по линиям, в которых уверен (ещё раз — убрать). Потом «Проверить по опоре»." : ""); };
+  $("clearAnchor").onclick = () => { S.anchors = []; S.picking = false; ui(); draw(); };
+  $("byAnchor").onclick = () => { S.picking = false; S.useAnchors = true; analyze(); };
+  $("drwSlot").addEventListener("click", (e) => {
+    if (!S.picking || !S.res) return;
+    const svgEl = $("drwSlot").querySelector("svg"), r = S.res.result;
+    if (!svgEl) return;
+    const rc = svgEl.getBoundingClientRect(), W = r.image[0], H = r.image[1];
+    const x = ((e.clientX - rc.left) / rc.width) * W, y = ((e.clientY - rc.top) / rc.height) * H;
+    let best = null;
+    (r.objects || [r]).forEach((o, oi) => (o.drawn || []).forEach(([a, b], li) => {
+      const vx = b[0] - a[0], vy = b[1] - a[1], L2 = vx * vx + vy * vy || 1;
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / L2));
+      const d = Math.hypot(x - a[0] - t * vx, y - a[1] - t * vy);
+      (!best || d < best.d) && (best = { d, oi, li });
+    }));
+    if (!best || best.d > (12 * W) / rc.width) return;
+    const k = S.anchors.findIndex(([oi, li]) => oi === best.oi && li === best.li);
+    k >= 0 ? S.anchors.splice(k, 1) : S.anchors.push([best.oi, best.li]);
+    e.stopPropagation(); ui(); draw();
+  }, true);
   document.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { S.layers[b.dataset.l] = !S.layers[b.dataset.l]; save(); ui(); draw(); }));
   $("file").onchange = (e) => readFile(e.target.files[0]);
   $("json").onchange = (e) => readFile(e.target.files[0]);

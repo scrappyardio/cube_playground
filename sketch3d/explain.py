@@ -114,6 +114,29 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
                 "marks": {"draw": [b["line"] for b in mine], "fix": [_seg(A[e], B[e]) for e in edges_k]},
             }
         )
+    # опорные рёбра: сначала — согласованы ли они сами; если нет — варианты, как исправить
+    anc = r.get("anchor")
+    if anc and anc.get("unsupported"):
+        out.append({"sev": 1, "kind": "anchor_na", "title": "Опорные рёбра для нескольких коробок пока не учитываются",
+                    "text": "Рисунок проверен как обычно, без опоры. Для одной коробки или куба опора работает.", "marks": {"anchor": anc["lines"]}})
+    elif anc and anc.get("lines"):
+        if anc.get("valid"):
+            out.append({"sev": 0, "kind": "anchor_ok", "title": "Опорные рёбра согласованы — рисунок проверен по ним",
+                        "text": "Синие линии могут быть рёбрами одного предмета при одной камере. Остальное проверено относительно них: они считаются верными.",
+                        "marks": {"anchor": anc["lines"]}})
+        else:
+            why = "" if anc.get("f_ok", True) else " Чтобы они сошлись, понадобился бы неправдоподобный объектив."
+            vs = anc.get("variants", [])
+            out.append({"sev": 2, "kind": "anchor_bad", "title": "Опорные рёбра не складываются в один предмет",
+                        "text": "Синие линии не могут быть рёбрами одного предмета при одной камере: их направления не сходятся в общие точки схода." + why
+                        + (" Ниже — варианты, как исправить; рисунок проверен по первому, самому вероятному (с ним остальной рисунок сходится лучше)." if vs else " Выбери другие опорные рёбра."),
+                        "marks": {"anchor": anc["lines"]}})
+            for n, v in enumerate(vs[:3]):
+                others = [k for k in anc["lines"] if k != v["line"]]
+                out.append({"sev": 1, "kind": "anchor_fix",
+                            "title": f"Вариант {n + 1}: если верны остальные опорные рёбра — это ребро повернуть на {v['angle']:.0f}°",
+                            "text": "Красное — опорное ребро, которое не сходится с остальными; пунктир — как его провести, чтобы опора стала одним предметом.",
+                            "marks": {"anchor": others, "draw": [v["line"]], "fix": [v["fix"]]}})
     # лишние линии: далеко от всех рёбер, но не ошибка по общему суждению ребра — не молчать о них
     extra = r.get("extra", [])
     if extra:
@@ -182,7 +205,7 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
     else:
         txt = " : ".join(f"{x:.2f}".replace(".", ",") for x in sorted(d / d.min()))
         out.append({"sev": 0, "kind": "proportions", "title": f"Пропорции {txt}", "text": "Длины рёбер предмета в пространстве (по перспективе рисунка).", "marks": {}})
-    rank = {"cube": 0, "own_camera": 0, "shape_bad": 0, "corner": 1, "line": 2, "missing": 3}
+    rank = {"anchor_bad": -1, "anchor_fix": -1, "cube": 0, "own_camera": 0, "shape_bad": 0, "corner": 1, "line": 2, "missing": 3}
     out.sort(key=lambda i: (-i["sev"], rank.get(i["kind"], 5)))
     # «как надо» — предмет целиком при той же камере, проведённый по верным линиям рисунка: в каждом замечании
     # он виден бледнее (ребро замечания — ярче), а первым пунктом — весь сразу, со всеми неверными линиями и
