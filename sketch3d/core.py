@@ -1351,7 +1351,7 @@ def objects_of(r: dict) -> list:
     return r["objects"] if "objects" in r else [r]
 
 
-def analyze_boxes(D: Drawing, inits, strict, out: dict) -> dict:
+def analyze_boxes(D: Drawing, inits, strict, out: dict, anchors=None) -> dict:
     """Несколько коробок с одной камерой (multi.py): общий поворот и объектив, у каждой коробки свои размеры."""
     from sketch3d.multi import fit_multi, single
 
@@ -1371,7 +1371,15 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict) -> dict:
         for o in own:
             # заметно лучше по сумме или в разы лучше при маленькой невязке (аккуратный рисунок, мало линий)
             o["flag"] = bool(o["angle"] > OWN_ANGLE and ((o["ratio"] < OWN_RATIO and o["gain"] > OWN_GAIN) or (o["ratio"] < OWN_RATIO2 and o["gain"] > OWN_GAIN2)))
-    if REFIT:
+    anchor_info = None
+    if anchors:
+        # опорные рёбра: направления — общие точки схода, положение — ребро какой-то из коробок
+        from sketch3d.anchor import check_multi
+
+        free_bad = [b["line"] for b in bad_lines(D, np.vstack([pr[0] for pr in prs]), np.vstack([pr[1] for pr in prs]), strict)]
+        x, anchor_info, M = check_multi(D, K, x, anchors, strict=strict or STRICT, free_bad=free_bad)
+        prs = M.project(x)
+    if REFIT and not anchor_info:
         # «как надо» — без неверных линий (как у одной коробки)
         A0 = np.vstack([pr[0] for pr in prs])
         B0 = np.vstack([pr[1] for pr in prs])
@@ -1418,8 +1426,9 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict) -> dict:
         A=A.tolist(),
         B=B.tolist(),
         visible=vis.tolist(),
-        bad=(bad_b := bad_lines(D, A, B, strict)),
-        extra=extra_lines(D, A, B, bad_b),
+        bad=(bad_b := [b for b in bad_lines(D, A, B, strict) if not anchor_info or b["line"] not in set(anchor_info["used"])]),
+        extra=[e for e in extra_lines(D, A, B, bad_b) if not anchor_info or e["line"] not in set(anchor_info["used"])],
+        anchor=anchor_info,
         missing=missing,
         tol=tol,
         drawn=[[l["a"].tolist(), l["b"].tolist()] for l in D.lines],
@@ -1463,10 +1472,7 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         out["error"] = "no-fit"
         return out
     if intent == "boxes":
-        out = analyze_boxes(D, inits, strict, out)
-        if anchors:
-            out["anchor"] = {"lines": list(anchors), "unsupported": True}
-        return out
+        return analyze_boxes(D, inits, strict, out, anchors=anchors)
     BEST_BASE.pop(D.path, None)
     mb = best_model(D, False, inits, allow_cuts=cuts and intent not in ("cube", "box"), force_cut=intent == "cut")
     if mb is None:
