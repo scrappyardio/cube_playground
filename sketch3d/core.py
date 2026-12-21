@@ -1360,7 +1360,9 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict, anchors=None) -> dict:
         out["error"] = "no-fit"
         return out
     poses = [base[0]] + [q[1] for q in base[3]] + framed_poses(D, False)
-    K, x, cost, M = fit_multi(D, poses)
+    from sketch3d.multi import SPLIT, split_poses
+
+    K, x, cost, M = fit_multi(D, poses, extra=split_poses(D) if SPLIT else ())
     prs = M.project(x)
     own = []
     if K >= 2:
@@ -1392,6 +1394,15 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict, anchors=None) -> dict:
             M2 = MultiFit(replace(D, lines=[l for k, l in enumerate(D.lines) if k not in drop]), K)
             x, _ = M2.run(x, nfev=100)
             prs = M2.project(x)
+    if LOO and not anchor_info:
+        # ничего не выбилось — не поглотили ли коробки ошибку (как у одной коробки)?
+        if not bad_lines(D, np.vstack([pr[0] for pr in prs]), np.vstack([pr[1] for pr in prs]), strict):
+            from sketch3d.multi import loo_search as multi_loo
+
+            lo = multi_loo(D, K, x, strict)
+            if lo is not None:
+                x, Ml = lo
+                prs = Ml.project(x)
     A = np.vstack([pr[0] for pr in prs])
     B = np.vstack([pr[1] for pr in prs])
     vis = np.concatenate([pr[2] for pr in prs])

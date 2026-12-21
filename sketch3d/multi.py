@@ -186,6 +186,73 @@ class MultiFit:
         return x, self.cost(x)
 
 
+class DropMulti(MultiFit):
+    """MultiFit без части рисунка: линии drop не тянут модель, рёбра (коробка, ребро) из drop_edges не ищут тушь."""
+
+    def __init__(self, D, K, drop=(), drop_edges=(), **kw):
+        super().__init__(D, K, **kw)
+        self.w_drawn = self.w_drawn.copy()
+        for k in drop:
+            self.w_drawn[k * 9 : (k + 1) * 9] = 0.0
+        self.drop_edges = [(b, e) for b, e in drop_edges if e < MAX_EDGES]
+
+    def residuals(self, x):
+        r = super().residuals(x)
+        n1, ne = MAX_EDGES * len(EDGE_T), len(EDGE_T)
+        for b, e in self.drop_edges:
+            r[b * n1 + e * ne : b * n1 + (e + 1) * ne] = 0.0
+        return r
+
+
+def loo_search(D, K, x, strict=None, gain=None):
+    """Как core.loo_search, но для нескольких коробок: по очереди убрать ребро или угол одной коробки и подогнать
+    все коробки заново; ошибка — если остальное сходится намного лучше, а штрихи убранной части теперь мимо."""
+    gain = core.LOO_GAIN if gain is None else gain
+    M = MultiFit(D, K)
+    prs = M.project(x)
+    if any(pr is None for pr in prs):
+        return None
+    AA = np.vstack([pr[0] for pr in prs])
+    BB = np.vstack([pr[1] for pr in prs])
+    owner = [(b, e) for b, pr in enumerate(prs) for e in range(len(pr[0]))]
+    u = (BB - AA) / (np.linalg.norm(BB - AA, axis=1, keepdims=True) + 1e-9)
+    A2, B2 = AA - u * core.OVERSHOOT * D.size, BB + u * core.OVERSHOOT * D.size
+    by = {}
+    for k, l in enumerate(D.lines):
+        q = l["a"] + (l["b"] - l["a"]) * np.linspace(0, 1, 11)[:, None]
+        by.setdefault(owner[int(np.argmin(seg_dist(q, A2, B2).mean(0)))], []).append(k)
+    tot = sum(l["len"] for l in D.lines) or 1.0
+    hyps = []
+    for b, pr in enumerate(prs):
+        A, Bv, vis, P = pr[0], pr[1], pr[2], pr[3]
+        vid = lambda p: int(np.argmin(np.linalg.norm(P - p, axis=1)))  # noqa: E731
+        ends = [(vid(A[e]), vid(Bv[e])) for e in range(len(A))]
+        hyps += [[(b, e)] for e in range(len(A)) if vis[e] and (b, e) in by]
+        for v in range(len(P)):
+            es = [(b, e) for e in range(len(A)) if v in ends[e] and vis[e] and (b, e) in by]
+            if len(es) >= 2:
+                hyps.append(es)
+    best = None
+    for es in hyps:
+        drop = [k for be in es for k in by[be]]
+        if sum(D.lines[k]["len"] for k in drop) > 0.35 * tot or len(D.lines) - len(drop) < 6:
+            continue
+        F = DropMulti(D, K, drop, es)
+        c0 = F.cost(x)
+        xe, ce = F.run(x, nfev=40)
+        if not ce < gain * c0:
+            continue
+        pe = F.project(xe)
+        if any(p is None for p in pe):
+            continue
+        bad = core.bad_lines(D, np.vstack([p[0] for p in pe]), np.vstack([p[1] for p in pe]), strict)
+        if not any(bb["line"] in set(drop) for bb in bad):
+            continue
+        if best is None or ce / c0 < best[0]:
+            best = (ce / c0, xe, F)
+    return None if best is None else (best[1], best[2])
+
+
 def unexplained(D, prs, tol_frac=0.025):
     """Линии, которые не лежат ни на одном ребре найденных коробок (с выносом за угол)."""
     AA = np.vstack([pr[0] for pr in prs if pr is not None])
@@ -245,6 +312,12 @@ def grow(D, x, verbose=False):
     while K < MAX_BOXES:
         prs = M.project(x)
         rest = unexplained(D, prs)
+        if GROW_BAD:
+            # и линии, которые найденные коробки отмечают неверными: маленькая коробка у края большой лежит
+            # почти на её рёбрах — её линии не «необъяснённые», а «неверные»
+            AA = np.vstack([pr[0] for pr in prs if pr is not None])
+            BB = np.vstack([pr[1] for pr in prs if pr is not None])
+            rest = sorted(set(rest) | {b["line"] for b in core.bad_lines(D, AA, BB)})
         rl = sum(D.lines[k]["len"] for k in rest)
         tl = sum(l["len"] for l in D.lines) or 1.0
         if verbose:
@@ -273,17 +346,59 @@ def grow(D, x, verbose=False):
     return K, x, cost, M
 
 
-def fit_multi(D, poses, verbose=False, n_first=4):
+SPLIT = os.environ.get("SK_SPLIT", "1") == "1"
+GROW_BAD = os.environ.get("SK_GROWBAD", "0") == "1"
+SPLIT_K = [int(v) for v in os.environ.get("SK_SPLITK", "2,3").split(",")]
+
+
+def split_poses(D):
+    """Начала первой коробки по частям рисунка: линии делятся по месту (k-средних по серединам, 2 и 3 части), по
+    каждой части — своя одиночная коробка. Иначе первая коробка, подогнанная по всему рисунку, может зацепиться
+    за куски обеих коробок сразу и застрять."""
+    from dataclasses import replace
+
+    M = np.array([(l["a"] + l["b"]) / 2 for l in D.lines])
+    w = np.array([l["len"] for l in D.lines])
+    out = []
+    rng = np.random.default_rng(0)
+    for k in SPLIT_K:
+        if len(M) < 4 * k:
+            continue
+        C = M[rng.choice(len(M), k, replace=False, p=w / w.sum())]
+        for _ in range(20):
+            lab = np.argmin(((M[:, None] - C[None]) ** 2).sum(2), 1)
+            C = np.array([np.average(M[lab == j], axis=0, weights=w[lab == j]) if (lab == j).any() else C[j] for j in range(k)])
+        for j in range(k):
+            sub = [l for l, q in zip(D.lines, lab) if q == j]
+            if len(sub) < 5:
+                continue
+            Dj = replace(D, lines=sub)
+            ini = core.starts(Dj)
+            if not ini:
+                continue
+            fs = core.fit_spec(Dj, Spec(False), ini, keep=1)
+            if fs is not None:
+                out.append(fs[0])
+    return out
+
+
+def fit_multi(D, poses, verbose=False, n_first=4, extra=()):
     """Первая коробка — «цепкая» (малый cap: ложится точно на согласованную часть рисунка, а не растягивается
-    на весь), из нескольких поз; от каждой — наращивание коробок; лучший итог по невязке."""
+    на весь), из нескольких поз; от каждой — наращивание коробок; лучший итог по невязке. extra — начала,
+    которые наращиваются всегда (по частям рисунка)."""
     firsts = []
     for x1 in poses:
         M = MultiFit(D, 1, cap=2.5)
         x, c = M.run(pack([x1]), nfev=80)
         firsts.append((c, x))
     firsts.sort(key=lambda q: q[0])
+    firsts = firsts[:n_first]
+    for x1 in extra:
+        M = MultiFit(D, 1, cap=2.5)
+        x, c = M.run(pack([x1]), nfev=80)
+        firsts.append((c, x))
     best = None
-    for c, x in firsts[:n_first]:
+    for c, x in firsts:
         res = grow(D, x, verbose)
         if verbose:
             print(f"→ коробок {res[0]}, невязка {res[2]:.1f}")
