@@ -348,11 +348,11 @@ def grow(D, x, verbose=False):
 
 SPLIT = os.environ.get("SK_SPLIT", "1") == "1"
 GROW_BAD = os.environ.get("SK_GROWBAD", "0") == "1"
-SPLIT_K = [int(v) for v in os.environ.get("SK_SPLITK", "2,3").split(",")]
+SPLIT_K = [int(v) for v in os.environ.get("SK_SPLITK", "2").split(",")]  # 2 и 3 части — то же качество, но дольше
 
 
 def split_poses(D):
-    """Начала первой коробки по частям рисунка: линии делятся по месту (k-средних по серединам, 2 и 3 части), по
+    """Начала первой коробки по частям рисунка: линии делятся по месту (k-средних по серединам, SPLIT_K частей), по
     каждой части — своя одиночная коробка. Иначе первая коробка, подогнанная по всему рисунку, может зацепиться
     за куски обеих коробок сразу и застрять."""
     from dataclasses import replace
