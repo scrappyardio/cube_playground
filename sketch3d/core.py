@@ -1299,14 +1299,14 @@ def extra_lines(D: Drawing, A, B, bad: list) -> list:
 
 
 # ---------- разбор ----------
-INTENTS = ("auto", "cube", "box", "cut", "boxes")  # что нарисовано: не знаю / куб / коробка / со срезом / несколько коробок
+INTENTS = ("auto", "cube", "box", "cut", "boxes", "vps")  # что нарисовано: не знаю / куб / коробка / со срезом / несколько коробок / только точки схода
 
 
 def analyze(path: str, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None) -> dict:
     """Разбор листа. Один предмет — его разбор; несколько (у каждого своя камера: на учебном листе кубы
     рисуют с разных точек) — {"objects": [разбор каждого], ...}."""
     D = load(path)
-    objs = split(D)
+    objs = [D] if intent == "vps" and not VPS_SPLIT else split(D)
     if len(objs) == 1:
         r = analyze_drawing(D, cuts, cube_intent, strict, intent, anchors=[a[1] for a in (anchors or []) if a[0] == 0])
         r["unchecked"] = unchecked_ink(D, [r])
@@ -1792,6 +1792,70 @@ def _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors):
     return r
 
 
+# ---------- только точки схода ----------
+VP_TOL = {"sketch": 3.0, "clean": 2.0}  # линия мимо своей точки схода больше стольких градусов — ошибка
+VPS_SPLIT = os.environ.get("SK_VPS_SPLIT", "1") == "1"  # делить лист на предметы (у каждого свои точки схода)
+VP_AXIS = 15.0  # линия дальше стольких градусов от всех трёх направлений — не по осям (диагональ, кривая)
+
+
+def vp_lines(D: Drawing):
+    """Три точки схода по всем линиям рисунка (однородные координаты) или None: лучшие тройки направлений, затем
+    подгонка направлений всех линий с мягкой невязкой. Без углов и рёбер — годится для сеток, нескольких коробок,
+    построений (на построениях дизайнеров OpenSketch: README, этап 19)."""
+    from scipy.spatial.transform import Rotation
+
+    from sketch3d import anchor
+
+    fr = frames(D, top=6)
+    if not fr:
+        return None
+    idx = [k for k, l in enumerate(D.lines) if l["len"] >= 0.05 * D.size]
+    if len(idx) < 4:
+        return None
+    starts_ = [np.r_[Rotation.from_matrix(R).as_rotvec(), np.log(f), p] for _, R, f, p in fr]
+    g, _ = anchor.fit_directions(D, idx, starts_)
+    R = Rotation.from_rotvec(g[0:3]).as_matrix()
+    f, p = np.exp(g[3]), g[4:6]
+    return [np.r_[f * R[0, a] + p[0] * R[2, a], f * R[1, a] + p[1] * R[2, a], R[2, a]] for a in range(3)]
+
+
+def _to_vp(h, m, d) -> float:
+    v = h[:2] - m * h[2]
+    return float(np.degrees(np.arccos(min(1.0, abs(v @ d) / (np.linalg.norm(v) * np.linalg.norm(d) + 1e-12)))))
+
+
+def analyze_vps(D: Drawing, strict, out: dict) -> dict:
+    """Режим «только точки схода»: каждая линия должна идти в свою точку схода (ближайшую из трёх)."""
+    H = vp_lines(D)
+    if H is None:
+        out["error"] = "no-fit"
+        return out
+    tol = VP_TOL.get(strict or STRICT, VP_TOL["sketch"])
+    bad, off = [], []
+    for k, l in enumerate(D.lines):
+        if l["len"] < 0.04 * D.size:
+            continue
+        m, d = (l["a"] + l["b"]) / 2, l["b"] - l["a"]
+        devs = [_to_vp(h, m, d) for h in H]
+        ax = int(np.argmin(devs))
+        dev = devs[ax]
+        if dev > VP_AXIS:
+            off.append(k)
+            continue
+        # и конец линии заметно уходит (короткая линия с тем же углом — в пределах дрожания руки)
+        if dev > tol and l["len"] * np.sin(np.radians(dev)) >= 0.003 * D.size:
+            v = H[ax][:2] - m * H[ax][2]
+            v = v / (np.linalg.norm(v) + 1e-9)
+            if v @ d < 0:
+                v = -v
+            fix = [(m - v * l["len"] / 2).tolist(), (m + v * l["len"] / 2).tolist()]
+            bad.append({"line": k, "angle": dev, "axis": ax, "a": l["a"].tolist(), "b": l["b"].tolist(), "fix": fix, "off": float(l["len"] * np.sin(np.radians(dev))), "tol": tol})
+    bad.sort(key=lambda b: -b["angle"])
+    out.update(kind="vps", vps=[h.tolist() for h in H], bad=bad, offaxis=off, tol_deg=tol,
+               drawn=[[l["a"].tolist(), l["b"].tolist()] for l in D.lines], image=[int(D.shape[1]), int(D.shape[0])])
+    return out
+
+
 def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None, _stage=0) -> dict:
     """Лучшая модель (коробка или со срезом), куб или брусок; ошибки — линии, не легшие на её рёбра.
     Что нарисовано (intent): «куб» — срезы не рассматриваются (иначе неверный угол куба можно «объяснить»
@@ -1801,6 +1865,8 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         intent = "cube"
     cube_intent = intent == "cube"
     out = {"lines": len(D.lines), "size": D.size, "intent": intent}
+    if intent == "vps":
+        return analyze_vps(D, strict, out)
     inits = starts(D)
     if not inits:
         out["error"] = "no-fit"

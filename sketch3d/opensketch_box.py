@@ -168,6 +168,10 @@ def one(args):
     # направлений с мягкой невязкой) — без углов и рёбер
     Dl = core.load(png)
     Vd = vp_only(Dl)
+    rv = core.analyze(png, intent="vps")
+    if "objects" in rv:
+        rv = max(rv["objects"], key=lambda o: len(o.get("drawn", [])))
+    vbad = {b["line"] for b in rv.get("bad", [])}
     # «свои» точки схода дизайнера: для каждой оси — точка, в которую лучше всего сходятся его линии этой оси
     # (ось линии — по настоящей камере); отклонение от неё — несогласованность рисунка, а не разница с камерой
     Own = own_vps(r["drawn"], G, r["size"])
@@ -194,7 +198,7 @@ def one(args):
         vp_err2 = float(np.degrees(np.arccos(min(1.0, abs((hv[:2] - m * hv[2]) @ gdir) / (np.linalg.norm(hv[:2] - m * hv[2]) * np.linalg.norm(gdir) + 1e-12))))) if Vd else 99.0
         own = ang_to(Own[ax], m, d) if Own[ax] is not None else g[ax]
         rows.append({"line": k, "own_dev": own, "gt_dev": g[ax], "vp_err": vp_err, "bad": k in bad, "guide": k in guides, "len": float(np.linalg.norm(d) / r["size"]),
-                     "vp_dev": min(vd), "vp_err2": vp_err2})
+                     "vp_dev": min(vd), "vp_err2": vp_err2, "vps_bad": k in vbad})
     return {"name": f"{who}_{obj}", "rows": rows, "n_bad": len(bad), "kind": r.get("kind")}
 
 
@@ -249,6 +253,14 @@ def main(argv):
             print(f"  {name}, порог {th}°: отмечено {len(fl)}, из них правда несогласованы {tp} ({100 * tp / max(len(fl), 1):.0f}%); "
                   f"найдено {tp} из {tp + fn} несогласованных ({100 * tp / max(tp + fn, 1):.0f}%)")
     print(f"связь с несогласованностью (Спирмен): только точки схода {spearman([x['vp_dev'] for x in rows], od):.2f}")
+    fl = [x for x in rows if x["vps_bad"]]
+    nf = [x for x in rows if not x["vps_bad"]]
+    for th in (2.0, 3.0, 5.0):
+        tp = sum(x["own_dev"] > th for x in fl)
+        fn = sum(x["own_dev"] > th for x in nf)
+        print(f"  режим «только точки схода» (как в приложении), несогласованность больше {th}°: отмечено {len(fl)}, верно {tp} "
+              f"({100 * tp / max(len(fl), 1):.0f}%); найдено {tp} из {tp + fn} ({100 * tp / max(tp + fn, 1):.0f}%)")
+    print(f"  наброски с тревогой (режим): {sum(1 for r in ok if any(x['vps_bad'] for x in r['rows']))} из {len(ok)}")
 
 
 if __name__ == "__main__":
