@@ -1236,7 +1236,7 @@ def _wmed(v, w) -> float:
     return float(v[np.searchsorted(c, c[-1] / 2)])
 
 
-def bad_lines(D: Drawing, A, B, strict: str | None = None):
+def bad_lines(D: Drawing, A, B, strict: str | None = None, skip=frozenset()):
     """Неверные линии. Ребро судится по согласию своих штрихов (медиана, взвешенная по длине): у наброска на
     ребро приходится несколько штрихов, случайный разброс у них разный, а ошибка сдвигает их одинаково. Вынос за
     угол — приём рисования, а не ошибка: рёбра модели удлиняются на OVERSHOOT размера рисунка. Короткий хвостик
@@ -1250,6 +1250,8 @@ def bad_lines(D: Drawing, A, B, strict: str | None = None):
     A, B = A - u_ * OVERSHOOT * size, B + u_ * OVERSHOOT * size
     by: dict = {}
     for k, l in enumerate(D.lines):
+        if k in skip:
+            continue  # вспомогательные построения — не штрихи рёбер
         q = np.array([l["a"] + (l["b"] - l["a"]) * u for u in np.linspace(0, 1, 11)])
         dist = seg_dist(q, A, B)
         e = int(np.argmin(dist.mean(0)))
@@ -1326,7 +1328,7 @@ def unchecked_ink(D: Drawing, objs: list) -> list:
     cover = np.zeros((H, W), np.uint8)
     tol = max(4.0, 0.015 * D.size)
     for o in objs:
-        segs = [(a, b) for a, b in o.get("drawn", [])]
+        segs = [(a, b) for a, b in o.get("drawn", []) + o.get("guide_segs", [])]
         if "A" in o:
             A, B = np.array(o["A"], float), np.array(o["B"], float)
             u = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
@@ -1469,6 +1471,68 @@ def refit_without(D: Drawing, x, spec: Spec, bad: list, max_share: float = 0.4):
     return x2
 
 
+GUIDES = os.environ.get("SK_GUIDES", "1") == "1"
+GUIDE_ANG = float(os.environ.get("SK_GUIDE_ANG", "3.0"))  # линия идёт в точку схода не хуже стольких градусов
+GUIDE_FAR = float(os.environ.get("SK_GUIDE_FAR", "0.12"))  # и уходит от предмета хотя бы на такую долю рисунка
+GUIDE_OUT = float(os.environ.get("SK_GUIDE_OUT", "2.0"))  # кандидат до подгонки: конец дальше стольких «радиусов»
+
+
+def vanishing(R, f, p):
+    """Точки схода трёх осей предмета в однородных координатах (верно и для бесконечно далёких)."""
+    return [np.r_[f * R[0, a] + p[0] * R[2, a], f * R[1, a] + p[1] * R[2, a], R[2, a]] for a in range(3)]
+
+
+def guide_lines(D: Drawing, A, B, R, f, p, only=None) -> set:
+    """Вспомогательные построения: линия идёт в точку схода модели и заметно выходит за рёбра (луч от угла к
+    точке схода, линия горизонта). Это не ребро, и как ребро она не проверяется. Повёрнутое ребро и рёбра у
+    сдвинутого угла в точку схода не идут, поэтому ошибку это правило не прячет. only — проверить только эти линии
+    (из списка lines рисунка D или отдельного списка)."""
+    if not GUIDES:
+        return set()
+    H = vanishing(R, f, p)
+    tol = max(5.0, 0.025 * D.size)
+    u_ = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
+    A2, B2 = A - u_ * OVERSHOOT * D.size, B + u_ * OVERSHOOT * D.size
+    items = enumerate(D.lines) if only is None else only
+    out = set()
+    for k, l in items:
+        if l["len"] < 0.08 * D.size:
+            continue
+        m = (l["a"] + l["b"]) / 2
+        if min(_angle(h[:2] - m * h[2], l["b"] - l["a"]) for h in H) > GUIDE_ANG:
+            continue
+        q = l["a"] + (l["b"] - l["a"]) * np.linspace(0, 1, 21)[:, None]
+        dq = seg_dist(q, A2, B2).min(1)
+        far = float((dq > tol).mean())
+        # и уходит далеко от предмета: повёрнутое ребро, под которое подстроилась модель, тоже может идти почти в
+        # точку схода, но отходит от модели лишь на несколько процентов рисунка
+        if far >= 0.15 and far * l["len"] >= 0.05 * D.size and dq.max() >= GUIDE_FAR * D.size:
+            out.add(k)
+    return out
+
+
+def far_lines(D: Drawing) -> list:
+    """Кандидаты в построения до всякой подгонки: линия, один конец которой далеко от скопления линий (дальше
+    GUIDE_OUT медианных расстояний середин линий от их медианного центра). Луч к точке схода уходит из рисунка
+    наружу; у рёбер так почти не бывает (замер на synth_guides: 77% лучей и 0,7% рёбер)."""
+    if len(D.lines) < 8:
+        return []
+    M = np.array([(l["a"] + l["b"]) / 2 for l in D.lines])
+    c = np.median(M, 0)
+    r0 = float(np.median(np.linalg.norm(M - c, axis=1))) or 1.0
+    return [k for k, l in enumerate(D.lines) if max(np.linalg.norm(l["a"] - c), np.linalg.norm(l["b"] - c)) > GUIDE_OUT * r0 and l["len"] > 0.3 * r0]
+
+
+def _subset(D: Drawing, keep) -> Drawing:
+    lines = [D.lines[k] for k in keep]
+    pts = np.array([p for l in lines for p in (l["a"], l["b"])])
+    return replace(D, lines=lines, size=float(np.hypot(*np.ptp(pts, 0))) or 1.0, center=(pts.max(0) + pts.min(0)) / 2)
+
+
+def _seg(l):
+    return [l["a"].tolist(), l["b"].tolist()]
+
+
 class DropFit(Fit):
     """Подгонка без части рисунка: линии drop не тянут модель, рёбра модели drop_edges не ищут под собой тушь."""
 
@@ -1489,9 +1553,13 @@ class DropFit(Fit):
 
 LOO = os.environ.get("SK_LOO", "1") == "1"
 LOO_GAIN = float(os.environ.get("SK_LOO_GAIN", "0.5"))  # без «виноватой» части невязка остального падает хотя бы вдвое
+LOO_GAIN2 = float(os.environ.get("SK_LOO_GAIN2", "0.5"))  # …или хотя бы до LOO_GAIN2, если её штрихи мимо модели явно
+LOO_STRONG = float(os.environ.get("SK_LOO_STRONG", "99"))  # «явно»: отклонение не меньше стольких допусков
+LOO_SCAN = 0.8  # гипотезы до такой невязки запоминаются (LAST_LOO) — для подбора порогов
+LAST_LOO: dict = {}
 
 
-def loo_search(D: Drawing, x, spec: Spec, strict=None):
+def loo_search(D: Drawing, x, spec: Spec, strict=None, skip=frozenset()):
     """Ошибка, которую модель «поглотила» (подстроила камеру так, что ни одна линия не вышла за допуск): по очереди
     убрать из подгонки одно ребро (его штрихи и само ребро) или один угол (три его ребра) и подогнать заново. Если
     без этой части остальной рисунок сходится намного лучше и её штрихи теперь явно мимо модели — это ошибка.
@@ -1505,6 +1573,8 @@ def loo_search(D: Drawing, x, spec: Spec, strict=None):
     A2, B2 = A - u_ * OVERSHOOT * D.size, B + u_ * OVERSHOOT * D.size
     by: dict = {}
     for k, l in enumerate(D.lines):
+        if k in skip:
+            continue
         q = np.array([l["a"] + (l["b"] - l["a"]) * u for u in np.linspace(0, 1, 11)])
         by.setdefault(int(np.argmin(seg_dist(q, A2, B2).mean(0))), []).append(k)
     tot = sum(l["len"] for l in D.lines) or 1.0
@@ -1516,7 +1586,7 @@ def loo_search(D: Drawing, x, spec: Spec, strict=None):
         es = [e for e in range(len(A)) if v in ends[e] and vis[e] and e in by]
         if len(es) >= 2:
             hyps.append(es)
-    best = None
+    cands = []
     for es in hyps:
         drop = [k for e in es for k in by[e]]
         if sum(D.lines[k]["len"] for k in drop) > 0.35 * tot or len(D.lines) - len(drop) < 6:
@@ -1524,23 +1594,54 @@ def loo_search(D: Drawing, x, spec: Spec, strict=None):
         F = DropFit(D, spec, drop, es)
         c0 = F.cost(x)
         xe, ce = F.run(x, stages=(None,), nfev=60)
-        if not (ce < LOO_GAIN * c0):
+        if not (ce < LOO_SCAN * c0):
             continue
         pe = project(xe, spec)
         if pe is None:
             continue
-        bad = bad_lines(D, pe[0], pe[1], strict)
+        bad = bad_lines(D, pe[0], pe[1], strict, skip=skip)
         hit = [b for b in bad if b["line"] in set(drop)]
         if not hit:
             continue
-        if best is None or ce / c0 < best[0]:
-            best = (ce / c0, xe, bad)
-    if best is None:
+        # насколько явно штрихи убранной части мимо модели: наибольшее отклонение в допусках
+        strength = max(b["off"] / b["tol"] for b in hit)
+        cands.append({"ratio": ce / c0, "strength": float(strength), "edges": list(es), "x": xe, "bad": bad})
+    LAST_LOO[D.path] = [{"ratio": c["ratio"], "strength": c["strength"], "edges": c["edges"], "bad": [{"a": b["a"], "b": b["b"]} for b in c["bad"]]} for c in cands]
+    ok = [c for c in cands if c["ratio"] < LOO_GAIN or (c["ratio"] < LOO_GAIN2 and c["strength"] >= LOO_STRONG)]
+    if not ok:
         return None
-    return best[1], best[2]
+    best = min(ok, key=lambda c: c["ratio"])
+    return best["x"], best["bad"]
 
 
-def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None) -> dict:
+def _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors):
+    def run(drop):
+        keep = [k for k in range(len(D.lines)) if k not in set(drop)]
+        if len(keep) < 6:
+            return None
+        D2 = _subset(D, keep)
+        r = analyze_drawing(D2, cuts, cube_intent, strict, intent, anchors, _stage=1)
+        return (r, D2) if "A" in r else None
+
+    res = run(cand)
+    if res is None:
+        return None
+    r, D2 = res
+    A, B = np.array(r["A"], float), np.array(r["B"], float)
+    ver = guide_lines(D2, A, B, np.array(r["R"]), r["f"], np.array(r["p"]), only=[(k, D.lines[k]) for k in cand])
+    if not ver:
+        return None
+    if len(ver) < len(cand):
+        res = run(sorted(ver))
+        if res is None:
+            return None
+        r, D2 = res
+    r["guide_segs"] = r.get("guide_segs", []) + [_seg(D.lines[k]) for k in sorted(ver)]
+    r["size_with_guides"] = D.size
+    return r
+
+
+def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None, _stage=0) -> dict:
     """Лучшая модель (коробка или со срезом), куб или брусок; ошибки — линии, не легшие на её рёбра.
     Что нарисовано (intent): «куб» — срезы не рассматриваются (иначе неверный угол куба можно «объяснить»
     срезом) и проверяется, что рёбра равны; «коробка» — срезы не рассматриваются; «со срезом» — форма со срезом
@@ -1555,6 +1656,15 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         return out
     if intent == "boxes":
         return analyze_boxes(D, inits, strict, out, anchors=anchors)
+    if GUIDES and _stage == 0:
+        # построения, которые сбили бы саму подгонку (модель принимает длинный луч за ребро): кандидаты — до
+        # подгонки, по расположению; подгонка без них; кандидат признаётся построением, только если идёт в точку
+        # схода этой модели и уходит от неё далеко, — остальные возвращаются в рисунок
+        cand = far_lines(D)
+        if cand:
+            r2 = _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors)
+            if r2 is not None:
+                return r2
     BEST_BASE.pop(D.path, None)
     mb = best_model(D, False, inits, allow_cuts=cuts and intent not in ("cube", "box"), force_cut=intent == "cut")
     if mb is None:
@@ -1576,7 +1686,26 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
             x = xa
     A, B, vis, P, Pv = project(x, spec)
     tol = max(5.0, 0.025 * D.size)
-    bad = bad_lines(D, A, B, strict)
+
+    def judge(A, B, x):
+        """Неверные линии модели x без вспомогательных построений; и сами построения."""
+        _, R_, _, f_, p_ = unpack(x, spec)
+        g = guide_lines(D, A, B, R_, f_, p_)
+        return bad_lines(D, A, B, strict, skip=g), g
+
+    bad, guides = judge(A, B, x)
+    if guides and _stage < 2:
+        # размер рисунка (от него — все допуски) считался вместе с построениями: длинные лучи к точкам схода
+        # раздувают его вдвое, и ошибки тонут в допуске — разобрать заново с размером предмета
+        # размер — по самой модели (вершины на картинке): не все лучи опознаны, и по линиям он всё ещё раздут
+        pts = np.vstack([P, np.array([p_ for k, l in enumerate(D.lines) if k not in guides for p_ in (l["a"], l["b"])])])
+        if len(pts) >= 8:
+            size2 = max(float(np.hypot(*np.ptp(P, 0))) * 1.05, 0.3 * D.size)
+            if size2 < 0.85 * D.size:
+                r2 = analyze_drawing(replace(D, size=size2, center=(pts.max(0) + pts.min(0)) / 2), cuts, cube_intent, strict, intent, anchors, _stage=2)
+                r2["size_with_guides"] = D.size
+                r2["guide_segs"] = r2.get("guide_segs", []) + [_seg(D.lines[k]) for k in guides]
+                return r2
     if anchor_info:
         used = set(anchor_info["used"])
         bad = [b for b in bad if b["line"] not in used]  # опорные — верны по определению
@@ -1589,13 +1718,15 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
             if pr2 is not None:
                 x = x2
                 A, B, vis, P, Pv = pr2
-                bad = bad_lines(D, A, B, strict)
+                bad, guides = judge(A, B, x)
     if LOO and not bad and not anchor_info and not spec.cuts:
         # ничего не выбилось — не поглотила ли модель ошибку?
-        lo = loo_search(D, x, spec, strict)
+        lo = loo_search(D, x, spec, strict, skip=frozenset(guides))
+        out["loo"] = LAST_LOO.pop(D.path, [])
         if lo is not None:
-            x, bad = lo
+            x = lo[0]
             A, B, vis, P, Pv = project(x, spec)
+            bad, guides = judge(A, B, x)
     d, R, t, f, p = unpack(x, spec)
     # двусмысленность: срез принят, но и простая коробка объясняет рисунок, отметив лишь 2–4 линии —
     # это либо срез, либо неверно нарисованный угол; по одной картинке замысел не узнать
@@ -1628,7 +1759,7 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         prc = project(xc, spec_c)
         if prc is not None:
             Ac, Bc, visc, Pc, _ = prc
-            cube = {"A": Ac.tolist(), "B": Bc.tolist(), "visible": visc.tolist(), "P": Pc.tolist(), "bad": bad_lines(D, Ac, Bc, strict)}
+            cube = {"A": Ac.tolist(), "B": Bc.tolist(), "visible": visc.tolist(), "P": Pc.tolist(), "bad": bad_lines(D, Ac, Bc, strict, skip=guides)}
     out.update(
         kind=spec.kind(x),
         cuts=[list(c[:1]) + [list(v) if isinstance(v, tuple) else v for v in c[1:]] for c in spec.cuts],
@@ -1651,7 +1782,9 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         visible=vis.tolist(),
         bad=bad,
         anchor=anchor_info,
-        extra=[e for e in extra_lines(D, np.asarray(A, float), np.asarray(B, float), bad) if not anchor_info or e["line"] not in set(anchor_info["used"])],
+        extra=[e for e in extra_lines(D, np.asarray(A, float), np.asarray(B, float), bad) if (not anchor_info or e["line"] not in set(anchor_info["used"])) and e["line"] not in guides],
+        guides=sorted(guides),
+        guide_segs=[_seg(D.lines[k]) for k in sorted(guides)],
         missing=missing,
         tol=tol,
         drawn=[[l["a"].tolist(), l["b"].tolist()] for l in D.lines],

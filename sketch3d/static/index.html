@@ -99,6 +99,7 @@
       <i style="border-color:var(--bad)"></i><span>неверная линия рисунка</span>
       <i style="border-color:#13a36a;border-top-style:dashed;border-top-width:4px"></i><span>как надо</span>
       <i style="border-color:var(--ref)"></i><span>опорные рёбра (толстые) · настоящий предмет из Cinema 4D (если приложен JSON)</span>
+      <i style="border-color:#8a94a6;border-top-style:dotted"></i><span>вспомогательные построения (лучи к точкам схода, горизонт) — не проверялись</span>
     </div>
   </section>
   <aside class="card">
@@ -230,6 +231,7 @@
         const m = i.marks || {};
         const o = objs[i.obj || 0] || {};
         for (const [a, b] of m.rect || []) svg += `<rect x="${a[0] - 4 * sw}" y="${a[1] - 4 * sw}" width="${b[0] - a[0] + 8 * sw}" height="${b[1] - a[1] + 8 * sw}" fill="none" stroke="#e08a1e" stroke-width="${2 * sw}" stroke-dasharray="${6 * sw} ${4 * sw}" opacity="${op}"/>`;
+        for (const [a, b] of m.guide || []) svg += seg(a, b, "", `stroke="#8a94a6" stroke-width="${1.6 * sw}" stroke-dasharray="${2 * sw} ${4 * sw}" stroke-linecap="round" opacity="${op}"`);
         for (const li of m.anchor || []) { const [a, b] = o.drawn[li]; svg += seg(a, b, "", `stroke="#2b6fd6" stroke-width="${3.5 * sw}" stroke-linecap="round" opacity="${op}"`); }
         if (S.layers.bad) for (const li of m.warn || []) { const [a, b] = o.drawn[li]; svg += seg(a, b, "", `stroke="#e08a1e" stroke-width="${3 * sw}" stroke-linecap="round" opacity="${op}"`); }
         if (S.layers.bad) for (const li of m.draw || []) { const [a, b] = o.drawn[li]; svg += seg(a, b, "", `stroke="#d23c3c" stroke-width="${3 * sw}" stroke-linecap="round" opacity="${op}"`); }
