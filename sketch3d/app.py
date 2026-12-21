@@ -38,7 +38,7 @@ def run(payload: dict) -> dict:
         t0 = time.time()
         intent = payload.get("intent") if payload.get("intent") in INTENTS else ("cube" if payload.get("cube") else "auto")
         cube = intent == "cube"
-        strict = payload.get("strict") if payload.get("strict") in ("clean", "sketch") else None
+        strict = payload.get("strict") if payload.get("strict") in ("clean", "sketch", "rough") else None
         anchors = [[int(a[0]), int(a[1])] for a in (payload.get("anchors") or []) if isinstance(a, (list, tuple)) and len(a) == 2][:12]
         r = analyze(path, strict=strict, intent=intent, anchors=anchors or None)
         res = {"result": r, "issues": explain_sheet(r, cube_intent=cube), "sec": None}

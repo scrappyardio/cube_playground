@@ -70,7 +70,9 @@
     <button data-intent="vps" title="Только точки схода: каждая линия должна идти в свою из трёх точек схода. Для сеток, построений, нескольких предметов; углы и пропорции не проверяются">Только точки схода</button>
   </div>
   <div class="grp">
-    <button id="clean" aria-pressed="false" title="Рисунок аккуратный (одна линия на ребро): проверять строже. Выключено — набросок: двойные штрихи и вынос за угол не считаются ошибкой">Аккуратный рисунок</button>
+    <button data-strict="clean" title="Аккуратный рисунок (одна линия на ребро): проверять строже">Аккуратный</button>
+    <button data-strict="sketch" title="Набросок: двойные штрихи и вынос за угол не считаются ошибкой">Набросок</button>
+    <button data-strict="rough" title="Грубый набросок: дрожь штриха до 4° не ошибка — тревог вдвое меньше, но и мелкие ошибки пропускаются">Грубый набросок</button>
     <button id="again" class="go" disabled>Разобрать заново</button>
   </div>
   <div class="grp" role="group" aria-label="Опорные рёбра">
@@ -112,9 +114,9 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false };
-  try { const c = JSON.parse(localStorage.getItem("sketch3d.ui") || "{}"); S.intent = ["auto", "cube", "box", "cut", "boxes"].includes(c.intent) ? c.intent : c.cube ? "cube" : "auto"; S.clean = !!c.clean; Object.assign(S.layers, c.layers || {}); } catch {}
-  const save = () => { try { localStorage.setItem("sketch3d.ui", JSON.stringify({ intent: S.intent, clean: S.clean, layers: S.layers })); } catch {} };
+  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "sketch", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false };
+  try { const c = JSON.parse(localStorage.getItem("sketch3d.ui") || "{}"); S.intent = ["auto", "cube", "box", "cut", "boxes", "vps"].includes(c.intent) ? c.intent : c.cube ? "cube" : "auto"; S.strict = ["clean", "sketch", "rough"].includes(c.strict) ? c.strict : c.clean ? "clean" : "sketch"; Object.assign(S.layers, c.layers || {}); } catch {}
+  const save = () => { try { localStorage.setItem("sketch3d.ui", JSON.stringify({ intent: S.intent, strict: S.strict, layers: S.layers })); } catch {} };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   function ui() {
     $("slotRef").setAttribute("aria-pressed", S.slot === "ref");
@@ -122,7 +124,7 @@
     $("refSlot").classList.toggle("sel", S.slot === "ref");
     $("drwSlot").classList.toggle("sel", S.slot === "drw");
     document.querySelectorAll("[data-intent]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.intent === S.intent));
-    $("clean").setAttribute("aria-pressed", !!S.clean);
+    document.querySelectorAll("[data-strict]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.strict === S.strict));
     $("again").disabled = !S.drw || S.busy;
     $("pick").disabled = !S.res || S.busy;
     $("pick").setAttribute("aria-pressed", S.picking);
@@ -167,7 +169,7 @@
     $("issues").innerHTML = '<li data-sev="0"><h3>Разбираю…</h3><p>Ищу три направления рёбер, подгоняю предмет и камеру, пробую срезы.</p></li>';
     try {
       const png = await toPNG(S.drw);
-      const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, anchors: S.useAnchors ? S.anchors : [], intent: S.intent, strict: S.clean ? "clean" : "sketch", view: S.view }) });
+      const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, anchors: S.useAnchors ? S.anchors : [], intent: S.intent, strict: S.strict || "sketch", view: S.view }) });
       const j = await rsp.json();
       if (j.error) throw new Error(j.error);
       // сразу — «как надо» целиком (если есть что исправлять)
@@ -261,7 +263,7 @@
   $("refSlot").onclick = () => { S.slot = "ref"; ui(); };
   $("drwSlot").onclick = (e) => { if (!S.drw) { S.slot = "drw"; ui(); } };
   document.querySelectorAll("[data-intent]").forEach((b) => (b.onclick = () => { S.intent = b.dataset.intent; save(); ui(); if (S.drw) analyze(); }));
-  $("clean").onclick = () => { S.clean = !S.clean; save(); ui(); if (S.drw) analyze(); };
+  document.querySelectorAll("[data-strict]").forEach((b) => (b.onclick = () => { S.strict = b.dataset.strict; save(); ui(); if (S.drw) analyze(); }));
   $("again").onclick = () => { S.useAnchors = false; analyze(); };
   // опорные рёбра: щелчок по рисунку — ближайшая найденная линия (любого предмета листа)
   $("pick").onclick = () => { S.picking = !S.picking; ui(); draw(); status(S.picking ? "Щёлкай по линиям, в которых уверен (ещё раз — убрать). Потом «Проверить по опоре»." : ""); };
