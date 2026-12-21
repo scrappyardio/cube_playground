@@ -1552,6 +1552,8 @@ class DropFit(Fit):
 
 
 LOO = os.environ.get("SK_LOO", "1") == "1"
+FEATS = os.environ.get("SK_FEATS", "0") == "1"  # признаки рёбер и углов для судьи (judge.py)
+JUDGE = os.environ.get("SK_JUDGE", "1") == "1"  # судья добавляет находки, когда геометрия молчит (если модель есть)
 RELOCATE = os.environ.get("SK_RELOCATE", "0") == "1"  # найденное — проверить объяснение «неверен угол»
 REDESCEND = os.environ.get("SK_REDESCEND", "0") == "1"  # уточнение модели с ограниченным штрафом за выброс
 REDESCEND_SCALE = float(os.environ.get("SK_REDESCEND_SCALE", "1.0"))
@@ -1969,6 +1971,17 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
                 x = x2
                 A, B, vis, P, Pv = pr2
                 bad, guides = judge(A, B, x)
+    jclf = None
+    if JUDGE and not anchor_info and not spec.cuts and intent in ("box", "cube"):
+        from sketch3d import judge as _judge
+
+        jclf = _judge.load_model()
+    if (FEATS or jclf is not None) and not anchor_info and not spec.cuts:
+        # признаки для судьи (judge.py): по модели до перебора «без ребра»
+        from sketch3d import judge as _judge
+
+        out["cands"] = _judge.features(D, x, spec, strict, skip=frozenset(guides), geo_bad=bad)
+        xj = x.copy()
     if LOO and not bad and not anchor_info and not spec.cuts:
         # ничего не выбилось — не поглотила ли модель ошибку?
         lo = loo_search(D, x, spec, strict, skip=frozenset(guides))
@@ -1977,6 +1990,14 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
             x = lo[0]
             A, B, vis, P, Pv = project(x, spec)
             bad, guides = judge(A, B, x)
+    if jclf is not None and not bad and out.get("cands"):
+        # геометрия ничего не нашла — судья (обучен на синтетике, README этап 22) уверен, что ошибка есть и где
+        pj, cj = _judge.decide(jclf, out)
+        out["judge_p"] = pj
+        if pj > _judge.THRESH and cj is not None:
+            bad = _judge.as_bad(D, xj, spec, cj["lines"], pj)
+            x = xj
+            A, B, vis, P, Pv = project(x, spec)
     if RELOCATE and bad and not anchor_info and not spec.cuts:
         # нашлось — но там ли ошибка? (сдвинутый угол часто «выбивает» линию в другом месте)
         rl = relocate(D, x, spec, strict, bad, skip=frozenset(guides))

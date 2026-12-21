@@ -9,4 +9,9 @@ if [ ! -x proto/.venv/bin/python ]; then
   proto/.venv/bin/pip install -q --upgrade pip
   proto/.venv/bin/pip install -q -r proto/requirements.txt
 fi
+# библиотеки, добавленные позже первого запуска (судья — scikit-learn)
+if ! proto/.venv/bin/python -c "import sklearn" 2>/dev/null; then
+  echo "Ставлю недостающие библиотеки…"
+  proto/.venv/bin/pip install -q -r proto/requirements.txt
+fi
 exec proto/.venv/bin/python -W ignore -m sketch3d.app
