@@ -1614,127 +1614,10 @@ def loo_search(D: Drawing, x, spec: Spec, strict=None, skip=frozenset()):
     return best["x"], best["bad"]
 
 
-def _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors):
-    def run(drop):
-        keep = [k for k in range(len(D.lines)) if k not in set(drop)]
-        if len(keep) < 6:
-            return None
-        D2 = _subset(D, keep)
-        r = analyze_drawing(D2, cuts, cube_intent, strict, intent, anchors, _stage=1)
-        return (r, D2) if "A" in r else None
-
-    res = run(cand)
-    if res is None:
-        return None
-    r, D2 = res
-    A, B = np.array(r["A"], float), np.array(r["B"], float)
-    ver = guide_lines(D2, A, B, np.array(r["R"]), r["f"], np.array(r["p"]), only=[(k, D.lines[k]) for k in cand])
-    if not ver:
-        return None
-    if len(ver) < len(cand):
-        res = run(sorted(ver))
-        if res is None:
-            return None
-        r, D2 = res
-    r["guide_segs"] = r.get("guide_segs", []) + [_seg(D.lines[k]) for k in sorted(ver)]
-    r["size_with_guides"] = D.size
-    return r
-
-
-def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None, _stage=0) -> dict:
-    """Лучшая модель (коробка или со срезом), куб или брусок; ошибки — линии, не легшие на её рёбра.
-    Что нарисовано (intent): «куб» — срезы не рассматриваются (иначе неверный угол куба можно «объяснить»
-    срезом) и проверяется, что рёбра равны; «коробка» — срезы не рассматриваются; «со срезом» — форма со срезом
-    обязательно; «не знаю» — выбирается само. cube_intent — то же, что intent «куб»."""
-    if cube_intent:
-        intent = "cube"
-    cube_intent = intent == "cube"
-    out = {"lines": len(D.lines), "size": D.size, "intent": intent}
-    inits = starts(D)
-    if not inits:
-        out["error"] = "no-fit"
-        return out
-    if intent == "boxes":
-        return analyze_boxes(D, inits, strict, out, anchors=anchors)
-    if GUIDES and _stage == 0:
-        # построения, которые сбили бы саму подгонку (модель принимает длинный луч за ребро): кандидаты — до
-        # подгонки, по расположению; подгонка без них; кандидат признаётся построением, только если идёт в точку
-        # схода этой модели и уходит от неё далеко, — остальные возвращаются в рисунок
-        cand = far_lines(D)
-        if cand:
-            r2 = _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors)
-            if r2 is not None:
-                return r2
-    BEST_BASE.pop(D.path, None)
-    mb = best_model(D, False, inits, allow_cuts=cuts and intent not in ("cube", "box"), force_cut=intent == "cut")
-    if mb is None:
-        out["error"] = "no-fit"
-        return out
-    x, cost, spec = mb
-    # куб: та же форма (с тем же срезом), но равные рёбра; начало — от найденной модели
-    spec_c = Spec(True, spec.cuts)
-    Fc = Fit(D, spec_c)
-    xc0 = x.copy()
-    xc, cost_c = Fc.run(xc0, stages=(None,))
-    anchor_info = None
-    if anchors:
-        # опорные рёбра: сначала — согласованы ли они сами; затем весь рисунок — относительно них
-        from sketch3d.anchor import check as anchor_check
-
-        xa, anchor_info = anchor_check(D, spec, anchors, inits, x_guess=x, strict=strict or STRICT)
-        if xa is not None and project(xa, spec) is not None:
-            x = xa
+def report(D: Drawing, out: dict, x, spec: Spec, spec_c: Spec, cost, cost_c, xc, bad, guides, strict, intent, cube_intent, anchor_info=None) -> dict:
+    """Итог разбора одной формы: модель x, неверные линии, построения → словарь для объяснений и приложения."""
     A, B, vis, P, Pv = project(x, spec)
     tol = max(5.0, 0.025 * D.size)
-
-    def judge(A, B, x):
-        """Неверные линии модели x без вспомогательных построений; и сами построения."""
-        _, R_, _, f_, p_ = unpack(x, spec)
-        g = guide_lines(D, A, B, R_, f_, p_)
-        return bad_lines(D, A, B, strict, skip=g), g
-
-    bad, guides = judge(A, B, x)
-    if guides and not anchor_info:
-        # построения не должны тянуть модель: подогнать её заново без них
-        xg, _ = DropFit(D, spec, sorted(guides)).run(x, stages=(None,), nfev=150)
-        prg = project(xg, spec)
-        if prg is not None:
-            x = xg
-            A, B, vis, P, Pv = prg
-            bad, guides = judge(A, B, x)
-    if guides and _stage < 2:
-        # размер рисунка (от него — все допуски) считался вместе с построениями: длинные лучи к точкам схода
-        # раздувают его вдвое, и ошибки тонут в допуске — разобрать заново с размером предмета
-        # размер — по самой модели (вершины на картинке): не все лучи опознаны, и по линиям он всё ещё раздут
-        pts = np.vstack([P, np.array([p_ for k, l in enumerate(D.lines) if k not in guides for p_ in (l["a"], l["b"])])])
-        if len(pts) >= 8:
-            size2 = max(float(np.hypot(*np.ptp(P, 0))) * 1.05, 0.3 * D.size)
-            if size2 < 0.85 * D.size:
-                r2 = analyze_drawing(replace(D, size=size2, center=(pts.max(0) + pts.min(0)) / 2), cuts, cube_intent, strict, intent, anchors, _stage=2)
-                r2["size_with_guides"] = D.size
-                r2["guide_segs"] = r2.get("guide_segs", []) + [_seg(D.lines[k]) for k in guides]
-                return r2
-    if anchor_info:
-        used = set(anchor_info["used"])
-        bad = [b for b in bad if b["line"] not in used]  # опорные — верны по определению
-    if REFIT and bad and not anchor_info:
-        # «как надо»: та же форма, подогнанная заново без неверных линий — их вклад в подгонку ограничен, но всё
-        # же тянет коробку к себе; без них она ложится только на верные линии
-        x2 = refit_without(D, x, spec, bad + [{"line": k} for k in guides])
-        if x2 is not None:
-            pr2 = project(x2, spec)
-            if pr2 is not None:
-                x = x2
-                A, B, vis, P, Pv = pr2
-                bad, guides = judge(A, B, x)
-    if LOO and not bad and not anchor_info and not spec.cuts:
-        # ничего не выбилось — не поглотила ли модель ошибку?
-        lo = loo_search(D, x, spec, strict, skip=frozenset(guides))
-        out["loo"] = LAST_LOO.pop(D.path, [])
-        if lo is not None:
-            x = lo[0]
-            A, B, vis, P, Pv = project(x, spec)
-            bad, guides = judge(A, B, x)
     d, R, t, f, p = unpack(x, spec)
     # двусмысленность: срез принят, но и простая коробка объясняет рисунок, отметив лишь 2–4 линии —
     # это либо срез, либо неверно нарисованный угол; по одной картинке замысел не узнать
@@ -1804,6 +1687,136 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         image=[int(D.shape[1]), int(D.shape[0])],
     )
     return out
+
+
+def _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors):
+    def run(drop):
+        keep = [k for k in range(len(D.lines)) if k not in set(drop)]
+        if len(keep) < 6:
+            return None
+        D2 = _subset(D, keep)
+        r = analyze_drawing(D2, cuts, cube_intent, strict, intent, anchors, _stage=1)
+        return (r, D2) if "A" in r else None
+
+    res = run(cand)
+    if res is None:
+        return None
+    r, D2 = res
+    A, B = np.array(r["A"], float), np.array(r["B"], float)
+    ver = guide_lines(D2, A, B, np.array(r["R"]), r["f"], np.array(r["p"]), only=[(k, D.lines[k]) for k in cand])
+    if not ver:
+        return None
+    if len(ver) < len(cand):
+        res = run(sorted(ver))
+        if res is None:
+            return None
+        r, D2 = res
+    r["guide_segs"] = r.get("guide_segs", []) + [_seg(D.lines[k]) for k in sorted(ver)]
+    r["size_with_guides"] = D.size
+    return r
+
+
+def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None, _stage=0) -> dict:
+    """Лучшая модель (коробка или со срезом), куб или брусок; ошибки — линии, не легшие на её рёбра.
+    Что нарисовано (intent): «куб» — срезы не рассматриваются (иначе неверный угол куба можно «объяснить»
+    срезом) и проверяется, что рёбра равны; «коробка» — срезы не рассматриваются; «со срезом» — форма со срезом
+    обязательно; «не знаю» — выбирается само. cube_intent — то же, что intent «куб»."""
+    if cube_intent:
+        intent = "cube"
+    cube_intent = intent == "cube"
+    out = {"lines": len(D.lines), "size": D.size, "intent": intent}
+    inits = starts(D)
+    if not inits:
+        out["error"] = "no-fit"
+        return out
+    if intent == "boxes":
+        return analyze_boxes(D, inits, strict, out, anchors=anchors)
+    if _stage == 0 and not anchors and intent in ("box", "cube"):
+        # новый разбор — через каркас рисунка (graph.py); если каркас не собрался — старый путь
+        from sketch3d import graph
+
+        r = graph.analyze(D, intent, strict)
+        if r is not None:
+            return r
+    if GUIDES and _stage == 0:
+        # построения, которые сбили бы саму подгонку (модель принимает длинный луч за ребро): кандидаты — до
+        # подгонки, по расположению; подгонка без них; кандидат признаётся построением, только если идёт в точку
+        # схода этой модели и уходит от неё далеко, — остальные возвращаются в рисунок
+        cand = far_lines(D)
+        if cand:
+            r2 = _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors)
+            if r2 is not None:
+                return r2
+    BEST_BASE.pop(D.path, None)
+    mb = best_model(D, False, inits, allow_cuts=cuts and intent not in ("cube", "box"), force_cut=intent == "cut")
+    if mb is None:
+        out["error"] = "no-fit"
+        return out
+    x, cost, spec = mb
+    # куб: та же форма (с тем же срезом), но равные рёбра; начало — от найденной модели
+    spec_c = Spec(True, spec.cuts)
+    Fc = Fit(D, spec_c)
+    xc0 = x.copy()
+    xc, cost_c = Fc.run(xc0, stages=(None,))
+    anchor_info = None
+    if anchors:
+        # опорные рёбра: сначала — согласованы ли они сами; затем весь рисунок — относительно них
+        from sketch3d.anchor import check as anchor_check
+
+        xa, anchor_info = anchor_check(D, spec, anchors, inits, x_guess=x, strict=strict or STRICT)
+        if xa is not None and project(xa, spec) is not None:
+            x = xa
+    A, B, vis, P, Pv = project(x, spec)
+
+    def judge(A, B, x):
+        """Неверные линии модели x без вспомогательных построений; и сами построения."""
+        _, R_, _, f_, p_ = unpack(x, spec)
+        g = guide_lines(D, A, B, R_, f_, p_)
+        return bad_lines(D, A, B, strict, skip=g), g
+
+    bad, guides = judge(A, B, x)
+    if guides and not anchor_info:
+        # построения не должны тянуть модель: подогнать её заново без них
+        xg, _ = DropFit(D, spec, sorted(guides)).run(x, stages=(None,), nfev=150)
+        prg = project(xg, spec)
+        if prg is not None:
+            x = xg
+            A, B, vis, P, Pv = prg
+            bad, guides = judge(A, B, x)
+    if guides and _stage < 2:
+        # размер рисунка (от него — все допуски) считался вместе с построениями: длинные лучи к точкам схода
+        # раздувают его вдвое, и ошибки тонут в допуске — разобрать заново с размером предмета
+        # размер — по самой модели (вершины на картинке): не все лучи опознаны, и по линиям он всё ещё раздут
+        pts = np.vstack([P, np.array([p_ for k, l in enumerate(D.lines) if k not in guides for p_ in (l["a"], l["b"])])])
+        if len(pts) >= 8:
+            size2 = max(float(np.hypot(*np.ptp(P, 0))) * 1.05, 0.3 * D.size)
+            if size2 < 0.85 * D.size:
+                r2 = analyze_drawing(replace(D, size=size2, center=(pts.max(0) + pts.min(0)) / 2), cuts, cube_intent, strict, intent, anchors, _stage=2)
+                r2["size_with_guides"] = D.size
+                r2["guide_segs"] = r2.get("guide_segs", []) + [_seg(D.lines[k]) for k in guides]
+                return r2
+    if anchor_info:
+        used = set(anchor_info["used"])
+        bad = [b for b in bad if b["line"] not in used]  # опорные — верны по определению
+    if REFIT and bad and not anchor_info:
+        # «как надо»: та же форма, подогнанная заново без неверных линий — их вклад в подгонку ограничен, но всё
+        # же тянет коробку к себе; без них она ложится только на верные линии
+        x2 = refit_without(D, x, spec, bad + [{"line": k} for k in guides])
+        if x2 is not None:
+            pr2 = project(x2, spec)
+            if pr2 is not None:
+                x = x2
+                A, B, vis, P, Pv = pr2
+                bad, guides = judge(A, B, x)
+    if LOO and not bad and not anchor_info and not spec.cuts:
+        # ничего не выбилось — не поглотила ли модель ошибку?
+        lo = loo_search(D, x, spec, strict, skip=frozenset(guides))
+        out["loo"] = LAST_LOO.pop(D.path, [])
+        if lo is not None:
+            x = lo[0]
+            A, B, vis, P, Pv = project(x, spec)
+            bad, guides = judge(A, B, x)
+    return report(D, out, x, spec, spec_c, cost, cost_c, xc, bad, guides, strict, intent, cube_intent, anchor_info)
 
 
 def render(path: str, r: dict, out: str):

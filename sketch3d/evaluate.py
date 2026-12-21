@@ -70,7 +70,7 @@ def one(args):
     save = os.environ.get("SK_SAVE")
     if save:
         os.makedirs(save, exist_ok=True)
-        keep = {k: r[k] for k in ("A", "B", "visible", "drawn", "size", "P", "kind", "not_cube", "dims", "bad", "loo") if k in r}
+        keep = {k: r[k] for k in ("A", "B", "visible", "drawn", "size", "P", "kind", "not_cube", "dims", "bad", "loo", "graph", "v2") if k in r}
         json.dump(keep, open(os.path.join(save, t["file"] + ".json"), "w"))
     return o
 
