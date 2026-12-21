@@ -1731,13 +1731,19 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         return out
     if intent == "boxes":
         return analyze_boxes(D, inits, strict, out, anchors=anchors)
-    if _stage == 0 and not anchors and intent in ("box", "cube"):
-        # новый разбор — через каркас рисунка (graph.py); если каркас не собрался — старый путь
-        from sketch3d import graph
+    from sketch3d import graph
 
+    if _stage == 0 and not anchors and intent in ("box", "cube"):
+        # разбор только через каркас (SK_V2=1); если каркас не собрался — старый путь
         r = graph.analyze(D, intent, strict)
         if r is not None:
             return r
+    sk = None
+    if graph.HYBRID and not anchors and intent in ("box", "cube"):
+        # каркас рисунка — ещё одно начало подгонки (коробка по его углам) и проверка углов ниже
+        sk = graph.skeleton(D, strict)
+        if sk is not None:
+            inits = [sk["x"]] + list(inits)
     if GUIDES and _stage == 0:
         # построения, которые сбили бы саму подгонку (модель принимает длинный луч за ребро): кандидаты — до
         # подгонки, по расположению; подгонка без них; кандидат признаётся построением, только если идёт в точку
@@ -1816,6 +1822,24 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
             x = lo[0]
             A, B, vis, P, Pv = project(x, spec)
             bad, guides = judge(A, B, x)
+    if sk is not None and not anchor_info:
+        ct = graph.corner_test(sk)
+        out["graph"] = graph.graph_info(sk, ct)
+        if not bad and ct is not None and ct[0] > graph.CORNER_K * sk["ctol"] and ct[0] > graph.CORNER_REL * ct[3]:
+            # угол, без которого остальные углы каркаса сходятся заметно лучше и который выбивается из их разброса —
+            # ошибка, которую подгонка по линиям «поглотила»: коробка — без его линий
+            cl = graph.corner_lines(sk, ct[1], D, guides)
+            xr, _ = DropFit(D, spec, sorted(set(cl) | set(guides))).run(x, stages=(None,), nfev=150)
+            if project(xr, spec) is not None:
+                x = xr
+                A, B, vis, P, Pv = project(x, spec)
+                bad, guides = judge(A, B, x)
+            have = {b["line"] for b in bad}
+            for m in cl:
+                if m not in have:
+                    l = D.lines[m]
+                    bad.append({"line": m, "off": float(ct[0]), "angle": 0.0, "edge": -1, "a": l["a"].tolist(), "b": l["b"].tolist(), "off_a": 0.0, "off_b": 0.0, "tol": float(sk["ctol"])})
+            out["graph"]["flagged"] = True
     return report(D, out, x, spec, spec_c, cost, cost_c, xc, bad, guides, strict, intent, cube_intent, anchor_info)
 
 

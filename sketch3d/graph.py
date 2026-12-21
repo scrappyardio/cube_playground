@@ -25,9 +25,11 @@ from scipy.spatial.transform import Rotation
 from sketch3d import core
 from sketch3d.core import STRICT, STRICTNESS, DropFit, Spec, _angle, unpack
 
-V2 = os.environ.get("SK_V2", "0") == "1"  # пока выключен: на набросках хуже старого (README, этап 17)
+V2 = os.environ.get("SK_V2", "0") == "1"  # только каркас: на набросках хуже старого (README, этап 17)
+HYBRID = os.environ.get("SK_HYBRID", "0") == "1"  # каркас — начало и проверка углов для старого разбора (выкл.: этап 17)
 REFINE = os.environ.get("SK_REFINE", "1") == "1"  # уточнять коробку по линиям каркаса
-CORNER_K = float(os.environ.get("SK_CORNER_K", "2.5"))  # допуск угла — во столько раз от «в стороне» правила линий
+CORNER_K = float(os.environ.get("SK_CORNER_K", "2.5"))
+CORNER_REL = float(os.environ.get("SK_CORNER_REL", "4.0"))  # и во столько раз дальше, чем разброс остальных углов  # допуск угла — во столько раз от «в стороне» правила линий
 
 # вершины коробки: адрес c (три бита, бит a — знак по оси a) ↔ номер вершины в порядке знаков (x старший)
 SIGNS = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)], float)
@@ -336,11 +338,10 @@ def inits(Dc, V):
 
 
 # ---------- 6. разбор ----------
-def analyze(D, intent="box", strict=None):
-    """Разбор коробки или куба через каркас; None — если каркас не собрался (тогда старый путь)."""
-    if not V2 or intent not in ("box", "cube") or len(D.lines) < 4:
+def skeleton(D, strict=None):
+    """Каркас рисунка и коробка, подогнанная по его углам; None — если каркас не сложился в коробку."""
+    if len(D.lines) < 4:
         return None
-    cube = False  # подгоняется свободная коробка; куб — сравнением в core.report, как в старом разборе
     # каркас — по сплошным линиям: невидимая вершина за видимым ребром даёт ложный угол; пунктир проверяется потом,
     # по готовой модели
     solid = [k for k, l in enumerate(D.lines) if not l.get("dashed", False)]
@@ -371,81 +372,101 @@ def analyze(D, intent="box", strict=None):
     Dc = replace(D, size=size, center=center)
     # подгонка: все начала, обе «руки» (зеркальные адреса)
     best = None
-    starts_ = inits(Dc, V) + [core.frame_start(Dc, R_, f_, p_) for _, R_, f_, p_ in core.frames(replace(Dc, lines=[{"a": p["a"], "b": p["b"], "len": float(np.linalg.norm(p["b"] - p["a"]))} for p in core_p]), top=4)]
+    seg_lines = [{"a": p["a"], "b": p["b"], "len": float(np.linalg.norm(p["b"] - p["a"]))} for p in core_p]
+    starts_ = inits(Dc, V) + [core.frame_start(Dc, R_, f_, p_) for _, R_, f_, p_ in core.frames(replace(Dc, lines=seg_lines), top=4)]
     for flip in (0, 1):
         for x0 in starts_:
-            F = NodeFit(nodes, code, core_p, size, center, cube, flip=flip, drop_pieces=set(conflict))
+            F = NodeFit(nodes, code, core_p, size, center, False, flip=flip, drop_pieces=set(conflict))
             x, c = F.run(x0, nfev=120)
             if best is None or c < best[1]:
                 best = (x, c, flip)
     x, c, flip = best
-    F = NodeFit(nodes, code, core_p, size, center, cube, flip=flip, drop_pieces=set(conflict))
+    F = NodeFit(nodes, code, core_p, size, center, False, flip=flip, drop_pieces=set(conflict))
     x, c = F.run(x, nfev=300)
-    P = vertices(x, cube)
+    P = vertices(x, False)
     if P is None:
         return None
     Pst = STRICTNESS.get(strict or STRICT, STRICTNESS["sketch"])
-    ctol = Pst["T"] * Pst["a"] * size * CORNER_K
+    ctol = Pst["T"] * Pst["a"] * size
     res = sorted(float(np.linalg.norm(P[vidx(code[n] ^ flip)] - nodes[n])) for n in code)
-    if res[len(res) // 2] > 0.5 * ctol or len(conflict) > 2:
-        # каркас не сложился в коробку (половина углов мимо или много противоречий) — старый путь
-        return None
-    # углы: каждый — без него (и его рёбер); насколько нарисованный угол дальше, чем должен быть
+    if res[len(res) // 2] > 0.5 * ctol * CORNER_K or len(conflict) > 2:
+        return None  # каркас не сложился в коробку (половина углов мимо или много противоречий)
+    return {"C": C, "nodes": nodes, "code": code, "core_p": core_p, "conflict": conflict, "size": size, "center": center,
+            "x": x, "flip": flip, "ctol": ctol, "res": res}
+
+
+def corner_test(sk):
+    """Каждый угол — без него (и его рёбер). Подозреваемый — угол, без которого остальные сходятся лучше всего.
+    Возвращает (насколько он дальше, чем должен быть; номер; модель без него; разброс остальных углов) или None."""
+    nodes, code, core_p, flip = sk["nodes"], sk["code"], sk["core_p"], sk["flip"]
     worst = None
     for n in code:
-        Fn = NodeFit(nodes, code, core_p, size, center, cube, flip=flip, drop_nodes={n}, drop_pieces=set(conflict))
+        Fn = NodeFit(nodes, code, core_p, sk["size"], sk["center"], False, flip=flip, drop_nodes={n}, drop_pieces=set(sk["conflict"]))
         if len(Fn.obs) < 4:
             continue
-        xn, cn = Fn.run(x, nfev=80)
-        Pn = vertices(xn, cube)
+        xn, cn = Fn.run(sk["x"], nfev=80)
+        Pn = vertices(xn, False)
         if Pn is None:
             continue
         e = float(np.linalg.norm(Pn[vidx(code[n] ^ flip)] - nodes[n]))
-        # подозреваемый — угол, без которого остальные сходятся лучше всего (а не тот, чьё расхождение больше:
-        # неверный угол, пока он в подгонке, сдвигает и предсказание для других углов)
         if worst is None or cn < worst[3]:
-            worst = (e, n, xn, cn)
+            others = [float(np.linalg.norm(Pn[vidx(code[m] ^ flip)] - nodes[m])) for m in code if m != n]
+            worst = (e, n, xn, cn, float(np.median(others)))
+    return None if worst is None else (worst[0], worst[1], worst[2], worst[4])
+
+
+def corner_lines(sk, n, D, guides=()):
+    """Штрихи кусков каркаса, сходящихся в угле n."""
+    return sorted({m for pc in sk["core_p"] if n in (pc["u"], pc["v"]) for m in sk["C"][pc["line"]]["members"] if m not in guides})
+
+
+def analyze(D, intent="box", strict=None):
+    """Разбор коробки или куба только через каркас (SK_V2=1); None — если каркас не собрался (тогда старый путь)."""
+    if not V2 or intent not in ("box", "cube"):
+        return None
+    sk = skeleton(D, strict)
+    if sk is None:
+        return None
+    size, center, ctol = sk["size"], sk["center"], sk["ctol"] * CORNER_K
+    x = sk["x"]
+    ct = corner_test(sk)
     corner = None
-    if worst is not None and worst[0] > ctol:
-        corner = worst[1]
-        x = worst[2]
+    if ct is not None and ct[0] > ctol:
+        corner = ct[1]
+        x = ct[2]
     if REFINE:
-        # уточнить коробку по линиям, как в старом разборе, но только по линиям каркаса: построения, хвосты и
-        # посторонние штрихи её не тянут; без отмеченного угла — и без его линий
-        # из подгонки — только построения (по модели каркаса) и линии отмеченного угла; остальные линии тянут
-        # коробку, как в старом разборе (бледные невидимые рёбра и выносы за угол иначе судятся слишком строго)
+        # уточнить коробку по линиям, как в старом разборе: из подгонки — только построения (по модели каркаса) и
+        # линии отмеченного угла
         Dr = replace(D, size=size, center=center)
         A0, B0 = core.project(x, Spec(False))[:2]
         _, R0, _, f0, p0 = unpack(x, Spec(False))
         drop = set(core.guide_lines(Dr, A0, B0, R0, f0, p0))
         if corner is not None:
-            drop |= {m for pc in core_p if corner in (pc["u"], pc["v"]) for m in C[pc["line"]]["members"]}
-        drop = sorted(drop)
-        xr, _ = DropFit(Dr, Spec(False), drop).run(x, stages=(None,), nfev=150)
+            drop |= set(corner_lines(sk, corner, D))
+        xr, _ = DropFit(Dr, Spec(False), sorted(drop)).run(x, stages=(None,), nfev=150)
         if core.project(xr, Spec(False)) is not None:
             x = xr
-    # модель для отчёта — в параметрах core (коробка без срезов)
-    spec = Spec(cube)
-    spec_c = Spec(True)
+    spec, spec_c = Spec(False), Spec(True)
     Dj = replace(D, size=size)
     A, B, vis, Pm, Pv = core.project(x, spec)
     d_, R, t_, f, p = unpack(x, spec)
     guides = core.guide_lines(Dj, A, B, R, f, p)
     bad = core.bad_lines(Dj, A, B, strict, skip=guides)
     if corner is not None:
-        # линии угла: штрихи кусков, сходящихся в нём
         have = {b["line"] for b in bad}
-        for k, pc in enumerate(core_p):
-            if corner in (pc["u"], pc["v"]):
-                for m in C[pc["line"]]["members"]:
-                    if m not in have and m not in guides:
-                        l = D.lines[m]
-                        bad.append({"line": m, "off": float(worst[0]), "angle": 0.0, "edge": -1, "a": l["a"].tolist(), "b": l["b"].tolist(), "off_a": 0.0, "off_b": 0.0, "tol": float(ctol)})
-                        have.add(m)
-    # куб или брусок: пороги сравнения — в единицах невязки (1% размера рисунка) и подобраны на прежнем размере
-    # (по всем линиям); без построений — считать на нём
+        for m in corner_lines(sk, corner, D, guides):
+            if m not in have:
+                l = D.lines[m]
+                bad.append({"line": m, "off": float(ct[0]), "angle": 0.0, "edge": -1, "a": l["a"].tolist(), "b": l["b"].tolist(), "off_a": 0.0, "off_b": 0.0, "tol": float(ctol)})
     Dk = Dj if guides else D
     cost = DropFit(Dk, spec, sorted(guides)).cost(x)
     xc, cost_c = DropFit(Dk, spec_c, sorted(guides)).run(x, stages=(None,))
-    out = {"lines": len(D.lines), "size": size, "intent": intent, "v2": True, "graph": {"nodes": [nodes[n].tolist() for n in code], "corner": None if corner is None else nodes[corner].tolist(), "conflicts": len(conflict), "corner_e": None if worst is None else worst[0] / size, "corner_pos": None if worst is None else nodes[worst[1]].tolist(), "ctol": ctol / size, "median_res": res[len(res) // 2] / size}}
+    out = {"lines": len(D.lines), "size": size, "intent": intent, "v2": True, "graph": graph_info(sk, ct)}
     return core.report(Dj, out, x, spec, spec_c, cost, cost_c, xc, bad, guides, strict, intent, intent == "cube")
+
+
+def graph_info(sk, ct):
+    size = sk["size"]
+    return {"nodes": [sk["nodes"][n].tolist() for n in sk["code"]], "conflicts": len(sk["conflict"]), "ctol": sk["ctol"] / size,
+            "corner_e": None if ct is None else ct[0] / size, "corner_spread": None if ct is None else ct[3] / size,
+            "corner_pos": None if ct is None else sk["nodes"][ct[1]].tolist(), "median_res": sk["res"][len(sk["res"]) // 2] / size}
