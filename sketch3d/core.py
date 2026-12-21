@@ -633,7 +633,7 @@ class Fit:
 
             lo, hi = bounds(self.spec)
             z0 = np.clip(x[idx], lo[idx] + 1e-6, hi[idx] - 1e-6)
-            r = least_squares(fun, z0, bounds=(lo[idx], hi[idx]), loss="soft_l1", f_scale=1.0, diff_step=1e-3, max_nfev=nfev)
+            r = least_squares(fun, z0, bounds=(lo[idx], hi[idx]), loss=getattr(self, "loss", "soft_l1"), f_scale=getattr(self, "f_scale", 1.0), diff_step=1e-3, max_nfev=nfev)
             x[idx] = r.x
         if self.topo is not None and not self.topo.matches(x):
             # строение сменилось по ходу подгонки (срезы пересеклись по-другому) — досчитать точно
@@ -1552,6 +1552,9 @@ class DropFit(Fit):
 
 
 LOO = os.environ.get("SK_LOO", "1") == "1"
+RELOCATE = os.environ.get("SK_RELOCATE", "0") == "1"  # найденное — проверить объяснение «неверен угол»
+REDESCEND = os.environ.get("SK_REDESCEND", "0") == "1"  # уточнение модели с ограниченным штрафом за выброс
+REDESCEND_SCALE = float(os.environ.get("SK_REDESCEND_SCALE", "1.0"))
 LOO_GAIN = float(os.environ.get("SK_LOO_GAIN", "0.5"))  # без «виноватой» части невязка остального падает хотя бы вдвое
 LOO_GAIN2 = float(os.environ.get("SK_LOO_GAIN2", "0.5"))  # …или хотя бы до LOO_GAIN2, если её штрихи мимо модели явно
 LOO_STRONG = float(os.environ.get("SK_LOO_STRONG", "99"))  # «явно»: отклонение не меньше стольких допусков
@@ -1689,6 +1692,79 @@ def report(D: Drawing, out: dict, x, spec: Spec, spec_c: Spec, cost, cost_c, xc,
     return out
 
 
+def _rest_score(D: Drawing, x, spec: Spec, keep) -> float:
+    """Средняя невязка оставленных линий (по точкам штрихов, в долях 1% рисунка, с пределом «не моя линия»)."""
+    pr = project(x, spec)
+    if pr is None:
+        return float("inf")
+    A, B = pr[0], pr[1]
+    u_ = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
+    A2, B2 = A - u_ * OVERSHOOT * D.size, B + u_ * OVERSHOOT * D.size
+    s = 0.01 * D.size
+    tot = n = 0.0
+    for k in keep:
+        l = D.lines[k]
+        q = l["a"] + (l["b"] - l["a"]) * np.linspace(0.08, 0.92, 9)[:, None]
+        d = np.minimum(seg_dist(q, A2, B2).min(1) / s, 8.0)
+        tot += float(d.sum()) * l["len"]
+        n += 9 * l["len"]
+    return tot / max(n, 1e-9)
+
+
+RELOC = float(os.environ.get("SK_RELOC", "0.7"))  # другое объяснение — если остальной рисунок сходится лучше в столько раз
+
+
+def relocate(D: Drawing, x, spec: Spec, strict, bad, skip=frozenset()):
+    """Где ошибка на самом деле. Проверка нашла линии bad, но при сдвинутом угле модель часто подстраивается под
+    него, и выбивается линия в другом месте. Объяснения: «неверны отмеченные линии» и «неверен угол v» (все линии,
+    сходящиеся в нём). Для каждого — подгонка без этих линий; выбирается угол, если без него остальной рисунок
+    сходится в RELOC раз лучше, его линии при этом мимо модели, а других неверных линий не остаётся.
+    Возвращает (x, неверные линии) или None — оставить как есть."""
+    pr = project(x, spec)
+    if pr is None:
+        return None
+    A, B, vis, P, _ = pr
+    u_ = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
+    A2, B2 = A - u_ * OVERSHOOT * D.size, B + u_ * OVERSHOOT * D.size
+    by: dict = {}
+    edge_of = {}
+    for k, l in enumerate(D.lines):
+        if k in skip:
+            continue
+        q = np.array([l["a"] + (l["b"] - l["a"]) * u for u in np.linspace(0, 1, 11)])
+        e = int(np.argmin(seg_dist(q, A2, B2).mean(0)))
+        by.setdefault(e, []).append(k)
+        edge_of[k] = e
+    tot = sum(l["len"] for l in D.lines) or 1.0
+    vid = lambda p: int(np.argmin(np.linalg.norm(P - p, axis=1)))  # noqa: E731
+    ends = [(vid(A[e]), vid(B[e])) for e in range(len(A))]
+    cur = {b["line"] for b in bad}
+    hyps = [("bad", cur, sorted({edge_of[k] for k in cur if k in edge_of}))]
+    for v in range(len(P)):
+        es = [e for e in range(len(A)) if v in ends[e] and e in by]
+        if len(es) >= 2:
+            hyps.append((v, {k for e in es for k in by[e]}, es))
+    res = []
+    for name, H, es in hyps:
+        if not H or sum(D.lines[k]["len"] for k in H) > 0.35 * tot or len(D.lines) - len(H) < 6:
+            continue
+        xh, _ = DropFit(D, spec, sorted(H | set(skip)), es).run(x, stages=(None,), nfev=80)
+        prh = project(xh, spec)
+        if prh is None:
+            continue
+        keep = [k for k in range(len(D.lines)) if k not in H and k not in skip]
+        bh = bad_lines(D, prh[0], prh[1], strict, skip=skip)
+        res.append({"name": name, "x": xh, "score": _rest_score(D, xh, spec, keep), "hit": any(b["line"] in H for b in bh), "extra": [b for b in bh if b["line"] not in H], "bad": bh})
+    curr = next((r for r in res if r["name"] == "bad"), None)
+    if curr is None:
+        return None
+    alts = [r for r in res if r["name"] != "bad" and r["hit"] and not r["extra"] and r["score"] < RELOC * curr["score"]]
+    if not alts:
+        return None
+    b = min(alts, key=lambda r: r["score"])
+    return b["x"], b["bad"]
+
+
 def _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors):
     def run(drop):
         keep = [k for k in range(len(D.lines)) if k not in set(drop)]
@@ -1759,6 +1835,14 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         out["error"] = "no-fit"
         return out
     x, cost, spec = mb
+    if REDESCEND and not spec.cuts:
+        # уточнение с ограниченным штрафом за выброс (Коши): «мягкой» невязке дешевле развести ошибку одного ребра
+        # по всем рёбрам понемногу, чем признать одно ребро выбросом, — так ошибка «поглощается»
+        Fr = Fit(D, spec)
+        Fr.loss, Fr.f_scale = "cauchy", REDESCEND_SCALE
+        xr, _ = Fr.run(x, stages=(None,), nfev=150)
+        if project(xr, spec) is not None:
+            x = xr
     # куб: та же форма (с тем же срезом), но равные рёбра; начало — от найденной модели
     spec_c = Spec(True, spec.cuts)
     Fc = Fit(D, spec_c)
@@ -1772,7 +1856,12 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         xa, anchor_info = anchor_check(D, spec, anchors, inits, x_guess=x, strict=strict or STRICT)
         if xa is not None and project(xa, spec) is not None:
             x = xa
-    A, B, vis, P, Pv = project(x, spec)
+    pr0 = project(x, spec)
+    if pr0 is None:
+        # модель ушла за камеру (бывает на части рисунка без построений) — разбора нет, а не падение
+        out["error"] = "no-fit"
+        return out
+    A, B, vis, P, Pv = pr0
 
     def judge(A, B, x):
         """Неверные линии модели x без вспомогательных построений; и сами построения."""
@@ -1820,6 +1909,13 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         out["loo"] = LAST_LOO.pop(D.path, [])
         if lo is not None:
             x = lo[0]
+            A, B, vis, P, Pv = project(x, spec)
+            bad, guides = judge(A, B, x)
+    if RELOCATE and bad and not anchor_info and not spec.cuts:
+        # нашлось — но там ли ошибка? (сдвинутый угол часто «выбивает» линию в другом месте)
+        rl = relocate(D, x, spec, strict, bad, skip=frozenset(guides))
+        if rl is not None:
+            x = rl[0]
             A, B, vis, P, Pv = project(x, spec)
             bad, guides = judge(A, B, x)
     if sk is not None and not anchor_info:
