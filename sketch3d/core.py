@@ -1591,7 +1591,7 @@ def loo_search(D: Drawing, x, spec: Spec, strict=None, skip=frozenset()):
         drop = [k for e in es for k in by[e]]
         if sum(D.lines[k]["len"] for k in drop) > 0.35 * tot or len(D.lines) - len(drop) < 6:
             continue
-        F = DropFit(D, spec, drop, es)
+        F = DropFit(D, spec, list(drop) + list(skip), es)  # построения — не в невязке: их постоянный вклад скрыл бы выигрыш
         c0 = F.cost(x)
         xe, ce = F.run(x, stages=(None,), nfev=60)
         if not (ce < LOO_SCAN * c0):
@@ -1694,6 +1694,14 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         return bad_lines(D, A, B, strict, skip=g), g
 
     bad, guides = judge(A, B, x)
+    if guides and not anchor_info:
+        # построения не должны тянуть модель: подогнать её заново без них
+        xg, _ = DropFit(D, spec, sorted(guides)).run(x, stages=(None,), nfev=150)
+        prg = project(xg, spec)
+        if prg is not None:
+            x = xg
+            A, B, vis, P, Pv = prg
+            bad, guides = judge(A, B, x)
     if guides and _stage < 2:
         # размер рисунка (от него — все допуски) считался вместе с построениями: длинные лучи к точкам схода
         # раздувают его вдвое, и ошибки тонут в допуске — разобрать заново с размером предмета
@@ -1712,7 +1720,7 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
     if REFIT and bad and not anchor_info:
         # «как надо»: та же форма, подогнанная заново без неверных линий — их вклад в подгонку ограничен, но всё
         # же тянет коробку к себе; без них она ложится только на верные линии
-        x2 = refit_without(D, x, spec, bad)
+        x2 = refit_without(D, x, spec, bad + [{"line": k} for k in guides])
         if x2 is not None:
             pr2 = project(x2, spec)
             if pr2 is not None:
@@ -1746,6 +1754,10 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         cov = float((sample_dt(D.dt, q) <= tol).mean())
         if cov < 0.5:
             missing.append({"edge": k, "cover": cov, "a": A[k].tolist(), "b": B[k].tolist()})
+    if guides:
+        # куб или брусок — без построений: их постоянный вклад в невязку искажает сравнение
+        cost = DropFit(D, spec, sorted(guides)).cost(x)
+        xc, cost_c = DropFit(D, spec_c, sorted(guides)).run(x, stages=(None,))
     ratio = float(d.max() / d.min())
     worse = (cost_c - cost) / max(cost, 1e-6)
     gain = cost_c - cost  # насколько брусок лучше куба, в единицах невязки
