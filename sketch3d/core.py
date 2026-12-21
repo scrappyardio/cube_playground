@@ -1226,6 +1226,7 @@ STRICTNESS = {
     "clean": dict(T=0.02, a=1.3, th=3.2, b=0.5),
 }
 STRICT = os.environ.get("SK_STRICT", "sketch")
+LONG_OVERSHOOT = os.environ.get("SK_LONG_OVERSHOOT", "0") == "1"  # вынос за угол любой длины по прямой ребра — не ошибка
 EXTRA = float(os.environ.get("SK_EXTRA", "2"))  # линия дальше стольких допусков от всех рёбер — «лишняя»
 
 
@@ -1255,7 +1256,16 @@ def bad_lines(D: Drawing, A, B, strict: str | None = None, skip=frozenset()):
         q = np.array([l["a"] + (l["b"] - l["a"]) * u for u in np.linspace(0, 1, 11)])
         dist = seg_dist(q, A, B)
         e = int(np.argmin(dist.mean(0)))
-        r = float(dist[:, e].max())
+        if LONG_OVERSHOOT:
+            # за концом ребра — только отход от его прямой: длинный вынос по той же прямой — приём рисования, а
+            # не ошибка перспективы (на свежих набросках это половина ложных тревог)
+            ue = u_[e]
+            r = float(np.abs((q - A[e]) @ np.array([-ue[1], ue[0]])).max())
+            t = (q - A[e]) @ ue
+            inside = (t >= 0) & (t <= np.linalg.norm(B[e] - A[e]))
+            r = max(r, float(dist[inside, e].max()) if inside.any() else 0.0)
+        else:
+            r = float(dist[:, e].max())
         w = l["b"] - l["a"]
         ang = _angle(B[e] - A[e], w)
         par = [j for j in range(len(A)) if _angle(B[j] - A[j], w) <= 1.5]
