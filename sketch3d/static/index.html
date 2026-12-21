@@ -70,6 +70,7 @@
     <button data-intent="vps" title="Только точки схода: каждая линия должна идти в свою из трёх точек схода. Для сеток, построений, нескольких предметов; углы и пропорции не проверяются">Только точки схода</button>
   </div>
   <div class="grp">
+    <button data-strict="auto" title="Строгость выбирается по штрихам рисунка: аккуратный, набросок или грубый набросок">Авто</button>
     <button data-strict="clean" title="Аккуратный рисунок (одна линия на ребро): проверять строже">Аккуратный</button>
     <button data-strict="sketch" title="Набросок: двойные штрихи и вынос за угол не считаются ошибкой">Набросок</button>
     <button data-strict="rough" title="Грубый набросок: дрожь штриха до 4° не ошибка — тревог вдвое меньше, но и мелкие ошибки пропускаются">Грубый набросок</button>
@@ -114,8 +115,8 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "sketch", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false };
-  try { const c = JSON.parse(localStorage.getItem("sketch3d.ui") || "{}"); S.intent = ["auto", "cube", "box", "cut", "boxes", "vps"].includes(c.intent) ? c.intent : c.cube ? "cube" : "auto"; S.strict = ["clean", "sketch", "rough"].includes(c.strict) ? c.strict : c.clean ? "clean" : "sketch"; Object.assign(S.layers, c.layers || {}); } catch {}
+  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false };
+  try { const c = JSON.parse(localStorage.getItem("sketch3d.ui") || "{}"); S.intent = ["auto", "cube", "box", "cut", "boxes", "vps"].includes(c.intent) ? c.intent : c.cube ? "cube" : "auto"; S.strict = ["auto", "clean", "sketch", "rough"].includes(c.strict) ? c.strict : "auto"; Object.assign(S.layers, c.layers || {}); } catch {}
   const save = () => { try { localStorage.setItem("sketch3d.ui", JSON.stringify({ intent: S.intent, strict: S.strict, layers: S.layers })); } catch {} };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   function ui() {
@@ -169,7 +170,7 @@
     $("issues").innerHTML = '<li data-sev="0"><h3>Разбираю…</h3><p>Ищу три направления рёбер, подгоняю предмет и камеру, пробую срезы.</p></li>';
     try {
       const png = await toPNG(S.drw);
-      const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, anchors: S.useAnchors ? S.anchors : [], intent: S.intent, strict: S.strict || "sketch", view: S.view }) });
+      const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, anchors: S.useAnchors ? S.anchors : [], intent: S.intent, strict: S.strict || "auto", view: S.view }) });
       const j = await rsp.json();
       if (j.error) throw new Error(j.error);
       // сразу — «как надо» целиком (если есть что исправлять)

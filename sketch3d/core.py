@@ -1227,7 +1227,7 @@ STRICTNESS = {
     # грубый набросок: дрожь одиночного штриха — до 4°; тревог вдвое меньше ценой части находок (README, этап 24)
     "rough": dict(T=0.03, a=1.3, th=4.0, b=0.75),
 }
-STRICT = os.environ.get("SK_STRICT", "sketch")
+STRICT = os.environ.get("SK_STRICT", "sketch")  # «auto» разрешается в analyze_drawing (style.py)
 LONG_OVERSHOOT = os.environ.get("SK_LONG_OVERSHOOT", "0") == "1"  # вынос за угол любой длины по прямой ребра — не ошибка
 EXTRA = float(os.environ.get("SK_EXTRA", "2"))  # линия дальше стольких допусков от всех рёбер — «лишняя»
 
@@ -1879,6 +1879,12 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         intent = "cube"
     cube_intent = intent == "cube"
     out = {"lines": len(D.lines), "size": D.size, "intent": intent}
+    if (strict or STRICT) == "auto":
+        # строгость — по штрихам самого рисунка (style.py): аккуратный, набросок, грубый набросок
+        from sketch3d import style
+
+        strict, p_sk = style.level(D)
+        out["strict_auto"] = {"level": strict, "p_sketch": p_sk}
     if intent == "vps":
         return analyze_vps(D, strict, out)
     inits = starts(D)
