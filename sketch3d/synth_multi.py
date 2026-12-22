@@ -227,11 +227,11 @@ def _one(args):
     tr = json.load(open(os.path.join(d, t["truth"])))
     t0 = time.time()
     try:
-        if mode == "multi":
+        if mode in ("multi", "auto"):
             from sketch3d.core import analyze
 
-            r = analyze(os.path.join(d, t["file"]), intent="boxes")
-            r["n_boxes"] = len(r.get("boxes", []))
+            r = analyze(os.path.join(d, t["file"]), intent="boxes" if mode == "multi" else "auto")
+            r["n_boxes"] = len(r.get("boxes", [])) or (1 if "A" in r else 0)
         else:
             from sketch3d.core import analyze
 

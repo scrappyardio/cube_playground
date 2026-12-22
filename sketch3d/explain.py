@@ -59,9 +59,24 @@ def explain_vps(r: dict) -> list[dict]:
     return out
 
 
+def _auto_note(r: dict) -> list[dict]:
+    at = r.get("auto_type")
+    if not at or at["chosen"] == "single":
+        return []
+    if at["chosen"] == "boxes":
+        t = (f"Одна коробка не объясняет {at['u1']:.0%} линий рисунка, а несколько коробок с общей камерой объясняют почти всё — "
+             "рисунок разобран как предмет из нескольких коробок.")
+        title = "Тип выбран сам: несколько коробок"
+    else:
+        t = (f"Ни одна коробка, ни несколько коробок не объясняют рисунок (остаётся {at['u2']:.0%} линий): это сцена, сетка или "
+             "построения. Проверено только главное — идёт ли каждая линия в свою точку схода.")
+        title = "Тип выбран сам: только точки схода"
+    return [{"sev": 0, "kind": "auto_type", "title": title, "text": t + " Если это не так — выбери, что нарисовано, вручную.", "marks": {}}]
+
+
 def explain(r: dict, cube_intent: bool = False) -> list[dict]:
     if r.get("kind") == "vps":
-        return explain_vps(r)
+        return _auto_note(r) + explain_vps(r)
     if "A" not in r:
         return [{"sev": 1, "kind": "nofit", "title": "Предмет не распознан", "text": "Не удалось подогнать к рисунку коробку или её срезанный вариант. Нужно хотя бы по два-три ребра каждого направления.", "marks": {}}]
     A, B = np.array(r["A"]), np.array(r["B"])
@@ -79,6 +94,7 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
         out.append({"sev": 0, "kind": "strict_auto", "title": f"Строгость: {names.get(sa['level'], sa['level'])} (выбрана сама)",
                     "text": f"По штрихам рисунка (двойные штрихи, рваность линий) он похож на {names.get(sa['level'])}: вероятность "
                     f"«набросок» — {sa['p_sketch']:.0%}. Если не так — выбери строгость вручную.", "marks": {}})
+    out += _auto_note(r)
     out.append({"sev": 0, "kind": "shape", "title": f"Форма: {shape}", "text": "Так рисунок понят: зелёный пунктир — восстановленный предмет при одной камере, по нему проверяются все линии.", "marks": {}})
 
     # углы не на месте: неверные линии, чей «плохой» конец (дальше от своего ребра модели) у одного угла модели

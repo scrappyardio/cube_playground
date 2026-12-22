@@ -255,6 +255,8 @@ def loo_search(D, K, x, strict=None, gain=None):
 
 def unexplained(D, prs, tol_frac=0.025):
     """Линии, которые не лежат ни на одном ребре найденных коробок (с выносом за угол)."""
+    if all(pr is None for pr in prs):
+        return list(range(len(D.lines)))  # все коробки за камерой — ничего не объяснено
     AA = np.vstack([pr[0] for pr in prs if pr is not None])
     BB = np.vstack([pr[1] for pr in prs if pr is not None])
     u = (BB - AA) / (np.linalg.norm(BB - AA, axis=1, keepdims=True) + 1e-9)

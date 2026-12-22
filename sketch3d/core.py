@@ -1378,6 +1378,9 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict, anchors=None) -> dict:
 
     K, x, cost, M = fit_multi(D, poses, extra=split_poses(D) if SPLIT else ())
     prs = M.project(x)
+    if any(pr is None for pr in prs):
+        out["error"] = "no-fit"  # коробка ушла за камеру — разбора нет, а не падение
+        return out
     own = []
     if K >= 2:
         # своя камера: какая-то коробка нарисована со своими точками схода (повёрнута относительно остальных)
@@ -1870,7 +1873,35 @@ def analyze_vps(D: Drawing, strict, out: dict) -> dict:
     return out
 
 
-def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None, _stage=0) -> dict:
+def unexplained_share(r: dict) -> float:
+    """Доля длины линий разбора, которые не лежат ни на одном ребре модели (с выносом за угол); построения не в счёт."""
+    if "A" not in r:
+        return 1.0
+    A, B = np.array(r["A"], float), np.array(r["B"], float)
+    size = r["size"]
+    u = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
+    A2, B2 = A - u * OVERSHOOT * size, B + u * OVERSHOOT * size
+    tol = max(5.0, 0.025 * size)
+    skip = set(r.get("guides", []))
+    tot = un = 0.0
+    for k, (a, b) in enumerate(r.get("drawn", [])):
+        if k in skip:
+            continue
+        a, b = np.array(a), np.array(b)
+        L = float(np.linalg.norm(b - a))
+        q = a + (b - a) * np.linspace(0, 1, 9)[:, None]
+        tot += L
+        if seg_dist(q, A2, B2).min(1).max() > tol:
+            un += L
+    return un / max(tot, 1e-9)
+
+
+AUTO_TYPE = os.environ.get("SK_AUTO_TYPE", "1") == "1"  # «не знаю»: одна форма → несколько коробок → только точки схода
+AUTO_U1 = float(os.environ.get("SK_AUTO_U1", "0.25"))  # одна форма не объясняет больше такой доли линий — пробовать несколько
+AUTO_U2 = float(os.environ.get("SK_AUTO_U2", "0.2"))  # и несколько коробок не объясняют — сцена: только точки схода
+
+
+def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None, _stage=0, _auto=True) -> dict:
     """Лучшая модель (коробка или со срезом), куб или брусок; ошибки — линии, не легшие на её рёбра.
     Что нарисовано (intent): «куб» — срезы не рассматриваются (иначе неверный угол куба можно «объяснить»
     срезом) и проверяется, что рёбра равны; «коробка» — срезы не рассматриваются; «со срезом» — форма со срезом
@@ -1878,6 +1909,21 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
     if cube_intent:
         intent = "cube"
     cube_intent = intent == "cube"
+    if intent == "auto" and AUTO_TYPE and _auto and not anchors and _stage == 0:
+        # что нарисовано — по тому, сколько линий объясняет модель (README, этап 26)
+        r1 = analyze_drawing(D, cuts, cube_intent, strict, "auto", anchors, _stage, _auto=False)
+        u1 = unexplained_share(r1)
+        if u1 <= AUTO_U1 and "A" in r1:
+            r1["auto_type"] = {"chosen": "single", "u1": u1}
+            return r1
+        rb = analyze_drawing(D, cuts, cube_intent, strict, "boxes", anchors, _stage, _auto=False)
+        u2 = unexplained_share(rb)
+        if u2 <= AUTO_U2 and "A" in rb:
+            rb["auto_type"] = {"chosen": "boxes", "u1": u1, "u2": u2}
+            return rb
+        rv = analyze_drawing(D, cuts, cube_intent, strict, "vps", anchors, _stage, _auto=False)
+        rv["auto_type"] = {"chosen": "vps", "u1": u1, "u2": u2}
+        return rv
     out = {"lines": len(D.lines), "size": D.size, "intent": intent}
     if (strict or STRICT) == "auto":
         # строгость — по штрихам самого рисунка (style.py): аккуратный, набросок, грубый набросок
