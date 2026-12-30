@@ -46,7 +46,7 @@ try {
   const page = ([x, y]) => [box.x + (x / 1200) * box.width, box.y + (y / 900) * box.height];
   const drawEdges = async (E) => {
     for (const e of E) {
-      await pg.click(`[data-tool="${e.hidden ? "dash" : "pen"}"]`);
+      await pg.keyboard.press(e.hidden ? "d" : "b");
       const a = page(e.a), c = page(e.b);
       await pg.mouse.move(a[0], a[1]);
       await pg.mouse.down();
@@ -73,6 +73,12 @@ try {
   ok((await pg.$$("#drwSlot svg circle")).length >= 1 && (await pg.$$("#drwSlot svg line[stroke='#5b636e']")).length === 1, "T — лучи к точкам схода, H — горизонт");
   await pg.keyboard.press("t");
   await pg.keyboard.press("h");
+  // образец для срисовки: окошко, листается, на разбор не влияет
+  await pg.keyboard.press("o");
+  const smp1 = await (await pg.$("#smpCv")).screenshot();
+  await pg.click("#smpNext");
+  ok(!(await pg.$eval("#sample", (e) => e.hidden)) && (await pg.inputValue("#smpSeed")) === "2" && !smp1.equals(await (await pg.$("#smpCv")).screenshot()), "O — образец; ▶ — следующий");
+  await pg.click("#smpClose");
   await pg.keyboard.press("3");
   ok(!(await pg.$eval("#m3d", (e) => e.hidden)) && /Рёбра 1,0/.test(await pg.textContent("#v3Info")), "3 — предмет в 3D");
   await pg.keyboard.press("Escape");

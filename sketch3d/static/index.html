@@ -71,9 +71,18 @@
   .entry .sc { font-size:26px; font-weight:700; text-align:center }
   .entry .meta { font-size:12.5px; color:var(--muted) } .entry .meta b { color:var(--ink); font-size:14px }
   .entry .acts { display:flex; flex-direction:column; gap:4px }
+  .sample { position:fixed; right:20px; bottom:20px; width:300px; background:#fff; border:1px solid var(--line); border-radius:12px; box-shadow:0 8px 28px rgba(20,24,30,.18); z-index:7; padding:8px }
+  .sample.big { width:600px }
+  .sample[hidden], .sample [hidden] { display:none }
+  .sample .shead { display:flex; align-items:center; gap:6px; cursor:move; user-select:none; font-weight:600; font-size:13px; padding:0 2px 6px }
+  .sample .shead span { font-weight:400; color:var(--muted); font-size:12px; flex:1 }
+  .sample canvas, .sample img { display:block; width:100%; height:auto; border-radius:8px; background:#fafbfc; cursor:zoom-in }
+  .sample.big canvas, .sample.big img { cursor:zoom-out }
+  .sample .srow { display:flex; gap:4px; align-items:center; margin-top:6px }
+  .sample .srow input { width:80px; font:inherit; padding:4px 6px; border:1px solid var(--line); border-radius:6px }
   .pad { position:relative; width:100% }
   .pad canvas { display:block; width:100%; height:auto; background:#fff; border-radius:8px; touch-action:none; cursor:crosshair }
-  .pad .hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none }
+  .pad .hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; max-width:none; padding:0 22%; text-align:center }
   .penbar { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; align-items:center }
   .penbar[hidden] { display:none }
   main.nodraw-ref { grid-template-columns: minmax(0,2.6fr) 360px }
@@ -90,6 +99,7 @@
   </div>
   <div class="grp">
     <button id="drawMode" aria-pressed="false" title="Рисовать куб прямо здесь, мышью или пером — без референса и без Photoshop">Рисовать здесь</button>
+    <button id="smpBtn" aria-pressed="false" title="Окошко с кубом, с которого можно срисовывать (O). Проверяется только твой рисунок, а не сходство с образцом">Образец</button>
     <button id="paste" title="Вставить картинку из буфера в выбранное место (⌘V)">Вставить</button>
     <label class="btn" title="Картинка с диска">Файл…<input id="file" type="file" accept="image/*" hidden></label>
     <label class="btn" title="Выгрузка из Cinema 4D (…_view.json): сравнить рисунок с настоящим предметом">JSON из Cinema 4D…<input id="json" type="file" accept=".json,application/json" hidden></label>
@@ -131,6 +141,14 @@
   <canvas id="v3" width="1000" height="640" style="width:100%;height:auto;background:#fafbfc;border-radius:8px;margin-top:8px;cursor:grab;touch-action:none"></canvas>
   <p class="small" id="v3Info"></p>
 </div></div>
+<div class="sample" id="sample" hidden>
+  <div class="shead" id="smpHead">Образец <span id="smpNote">срисуй; проверяется только твой рисунок</span><button id="smpClose" title="Закрыть (O)">×</button></div>
+  <canvas id="smpCv" width="600" height="440" title="Щёлкни — крупнее / мельче"></canvas>
+  <img id="smpImg" alt="Мой референс" hidden title="Щёлкни — крупнее / мельче">
+  <div class="srow"><button id="smpPrev" title="Предыдущий">◀</button><button id="smpRnd" title="Случайный">🎲</button><button id="smpNext" title="Следующий">▶</button>
+    <input id="smpSeed" type="number" min="1" max="999999" title="Номер образца: тот же номер — тот же куб"><span style="flex:1"></span>
+    <button id="smpRef" title="Показать в окошке мой референс вместо образца" hidden>Мой референс</button></div>
+</div>
 <main id="main">
   <section class="card" id="refCard">
     <h2>Референс</h2>
@@ -232,6 +250,7 @@
     if (slot === "ref") {
       $("refSlot").innerHTML = `<div class="stage"><img src="${url}" alt="Референс"></div>`;
       S.slot = "drw";
+      smpSync();
     } else {
       S.mode = "image"; S.editing = false;
       S.res = null; S.sel = null; S.anchors = []; S.picking = false;
@@ -560,6 +579,7 @@
       if (k === "t" || k === "h") { const l = k === "t" ? "rays" : "horizon"; S.layers[l] = !S.layers[l]; save(); ui(); draw(); return; }
       if (e.key === " ") { e.preventDefault(); const i = (S.list || []).findIndex((x) => x.kind === "fix_all"); if (i >= 0) { S.sel = S.sel === i ? null : i; draw(); list(); } return; }
     }
+    if (k === "o" && !mod) return $("smpBtn").click();
     if (S.mode !== "draw" || !S.editing || S.busy) return;
     if (mod && (k === "z" || k === "y")) { e.preventDefault(); (k === "y" || e.shiftKey ? redo : undo)(); }
     else if (!mod && { b: 1, l: 1, d: 1, e: 1 }[k]) setTool({ b: "pen", l: "line", d: "dash", e: "eraser" }[k]);
@@ -716,13 +736,95 @@
     cv.onpointerup = () => { drag = null; cv.style.cursor = "grab"; };
     cv.onwheel = (e) => { e.preventDefault(); V3.zoom = Math.max(0.3, Math.min(4, V3.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); render3d(); };
   })();
+  // образец для срисовки: случайный куб (в режиме «Коробка» — коробка) по номеру; в разбор не попадает
+  const SMP = { on: false, seed: 1, big: false, ref: false, x: null, y: null };
+  try { Object.assign(SMP, JSON.parse(localStorage.getItem("sketch3d.sample") || "{}")); } catch {}
+  const saveSmp = () => { try { localStorage.setItem("sketch3d.sample", JSON.stringify(SMP)); } catch {} };
+  function rng32(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  function sampleBox(seed, box) {
+    const r = rng32(seed * 7349 + 11);
+    let d = [1, 1, 1];
+    if (box) { d = [0, 1, 2].map(() => Math.exp((r() - 0.5) * 1.3)); const g = Math.cbrt(d[0] * d[1] * d[2]); d = d.map((v) => v / g); }
+    let yaw;
+    do yaw = r() * 2 * Math.PI; while (Math.abs(Math.sin(2 * yaw)) < 0.35); // без вида «ребром» и «гранью»
+    const size = Math.hypot(...d), D = (4.5 + 2.5 * r()) * size, two = r() < 0.6;
+    // двухточечная: камера горизонтально, куб выше или ниже глаз; трёхточечная: взгляд сверху или снизу на куб
+    const h = (r() < 0.75 ? 1 : -1) * (0.45 + 0.6 * r()) * size, el = (r() < 0.75 ? 1 : -1) * (0.35 + 0.35 * r());
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), ce = Math.cos(el), se = Math.sin(el);
+    const center = two ? [0, -h, D] : [0, 0, D];
+    const V = [], S3 = [];
+    for (const sx of [-1, 1]) for (const syy of [-1, 1]) for (const sz of [-1, 1]) {
+      const o = [(sx * d[0]) / 2, (syy * d[1]) / 2, (sz * d[2]) / 2];
+      const w = [o[0] * cy + o[2] * sy, o[1], -o[0] * sy + o[2] * cy];  // поворот вокруг вертикали
+      let c = two ? [w[0] + center[0], w[1] + center[1], w[2] + center[2]] : (() => { const q = [w[0], w[1] * ce - w[2] * se, w[1] * se + w[2] * ce]; return [q[0], q[1], q[2] + D]; })();
+      V.push(c); S3.push([sx, syy, sz]);
+    }
+    const cen = V.reduce((a, v) => a.map((x, i) => x + v[i] / 8), [0, 0, 0]);
+    // грань видна, если смотрит на глаз (глаз — в начале координат)
+    const faceVis = (ax, sg) => { const vs = V.filter((_, i) => S3[i][ax] === sg), fc = vs.reduce((a, v) => a.map((x, i) => x + v[i] / 4), [0, 0, 0]); return fc.reduce((a, x, i) => a + (fc[i] - cen[i]) * -x, 0) > 0; };
+    const E = [];
+    for (let i = 0; i < 8; i++) for (let j = i + 1; j < 8; j++) {
+      const diff = [0, 1, 2].filter((k) => S3[i][k] !== S3[j][k]);
+      if (diff.length !== 1) continue;
+      const fixed = [0, 1, 2].filter((k) => k !== diff[0]);
+      const vis = fixed.some((k) => faceVis(k, S3[i][k]));
+      E.push([i, j, vis]);
+    }
+    const P = V.map((c) => [c[0] / c[2], -c[1] / c[2]]);
+    return { P, E };
+  }
+  function drawSample() {
+    const cv = $("smpCv"), x = cv.getContext("2d"), W = cv.width, H = cv.height;
+    x.fillStyle = "#fafbfc"; x.fillRect(0, 0, W, H);
+    const B = sampleBox(SMP.seed, S.intent === "box");
+    const xs = B.P.map((p) => p[0]), ys = B.P.map((p) => p[1]), x0 = Math.min(...xs), y0 = Math.min(...ys);
+    const k = Math.min((W * 0.8) / (Math.max(...xs) - x0), (H * 0.8) / (Math.max(...ys) - y0));
+    const P = B.P.map((p) => [(W - k * (Math.max(...xs) - x0)) / 2 + k * (p[0] - x0), (H - k * (Math.max(...ys) - y0)) / 2 + k * (p[1] - y0)]);
+    x.lineCap = "round";
+    for (const hidden of [true, false]) for (const [i, j, vis] of B.E) {
+      if (vis === hidden) continue;
+      x.strokeStyle = hidden ? "#9aa1ab" : "#1d2026"; x.lineWidth = hidden ? 1.6 : 3; x.setLineDash(hidden ? [8, 7] : []);
+      x.beginPath(); x.moveTo(...P[i]); x.lineTo(...P[j]); x.stroke();
+    }
+    x.setLineDash([]);
+  }
+  function smpSync() {
+    const el = $("sample");
+    el.hidden = !SMP.on; el.classList.toggle("big", SMP.big);
+    $("smpBtn").setAttribute("aria-pressed", SMP.on);
+    const showRef = SMP.ref && !!S.ref;
+    $("smpRef").hidden = !S.ref; $("smpRef").textContent = showRef ? "Образец" : "Мой референс";
+    $("smpCv").hidden = showRef; $("smpImg").hidden = !showRef; if (showRef) $("smpImg").src = S.ref;
+    for (const id of ["smpPrev", "smpRnd", "smpNext", "smpSeed"]) $(id).disabled = showRef;
+    $("smpNote").textContent = showRef ? "референс; проверяется только твой рисунок" : `${S.intent === "box" ? "коробка" : "куб"} № ${SMP.seed}; проверяется только твой рисунок`;
+    if (document.activeElement !== $("smpSeed")) $("smpSeed").value = SMP.seed;
+    if (SMP.x !== null) { el.style.left = SMP.x + "px"; el.style.top = SMP.y + "px"; el.style.right = el.style.bottom = "auto"; }
+    if (SMP.on && !showRef) drawSample();
+    saveSmp();
+  }
+  const smpSet = (n) => { SMP.seed = Math.min(999999, Math.max(1, Math.floor(n) || 1)); smpSync(); };
+  $("smpBtn").onclick = () => { SMP.on = !SMP.on; smpSync(); };
+  $("smpClose").onclick = () => { SMP.on = false; smpSync(); };
+  $("smpPrev").onclick = () => smpSet(SMP.seed > 1 ? SMP.seed - 1 : 999999);
+  $("smpNext").onclick = () => smpSet(SMP.seed < 999999 ? SMP.seed + 1 : 1);
+  $("smpRnd").onclick = () => smpSet(1 + Math.floor(Math.random() * 999999));
+  $("smpSeed").onchange = (e) => smpSet(+e.target.value);
+  $("smpRef").onclick = () => { SMP.ref = !SMP.ref; smpSync(); };
+  $("smpCv").onclick = $("smpImg").onclick = () => { SMP.big = !SMP.big; smpSync(); };
+  (() => {
+    // окошко можно перетащить за заголовок
+    const el = $("sample"), hd = $("smpHead"); let d = null;
+    hd.onpointerdown = (e) => { if (e.target.closest("button")) return; const r = el.getBoundingClientRect(); d = [e.clientX - r.left, e.clientY - r.top]; hd.setPointerCapture(e.pointerId); };
+    hd.onpointermove = (e) => { if (!d) return; SMP.x = Math.max(0, Math.min(innerWidth - 80, e.clientX - d[0])); SMP.y = Math.max(0, Math.min(innerHeight - 40, e.clientY - d[1])); el.style.left = SMP.x + "px"; el.style.top = SMP.y + "px"; el.style.right = el.style.bottom = "auto"; };
+    hd.onpointerup = () => { if (d) saveSmp(); d = null; };
+  })();
   // управление
   $("slotRef").onclick = () => { S.slot = "ref"; ui(); status("Следующая картинка (⌘V) станет референсом."); };
   $("slotDrw").onclick = () => { S.slot = "drw"; ui(); status("Следующая картинка (⌘V) станет твоим рисунком."); };
   $("refSlot").onclick = () => { S.slot = "ref"; ui(); };
   $("drwSlot").onclick = (e) => { if (!S.drw) { S.slot = "drw"; ui(); } };
   const canCheck = () => (S.mode === "draw" ? S.strokes.length > 0 : !!S.drw);
-  document.querySelectorAll("[data-intent]").forEach((b) => (b.onclick = () => { S.intent = b.dataset.intent; save(); ui(); if (canCheck()) analyze(); }));
+  document.querySelectorAll("[data-intent]").forEach((b) => (b.onclick = () => { S.intent = b.dataset.intent; save(); ui(); smpSync(); if (canCheck()) analyze(); }));
   document.querySelectorAll("[data-strict]").forEach((b) => (b.onclick = () => { S.strict = b.dataset.strict; save(); ui(); if (canCheck()) analyze(); }));
   $("again").onclick = () => { S.useAnchors = false; analyze(); };
   // опорные рёбра: щелчок по рисунку — ближайшая найденная линия (любого предмета листа)
@@ -769,7 +871,7 @@
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && ping());
   window.addEventListener("focus", ping);
   $("quit").onclick = () => fetch("/quit", { method: "POST" }).finally(gone);
-  ui(); status("Вставь рисунок (⌘V) или нажми «Рисовать здесь». Референс — по желанию.");
+  ui(); smpSync(); status("Вставь рисунок (⌘V) или нажми «Рисовать здесь». Референс — по желанию.");
 })();
 </script>
 </body>
