@@ -78,6 +78,9 @@ try {
   await pg.waitForFunction(() => /ошиб/.test(document.getElementById("status").textContent), null, { timeout: 300000 });
   const st2 = await pg.textContent("#status");
   ok(/^ошибок: \d/.test(st2), `сдвинутый угол — ошибка найдена (${st2})`);
+  await pg.click("#quit");
+  await pg.waitForTimeout(1500);
+  ok((await pg.$eval("#off", (e) => !e.hidden)) && srv.exitCode !== null, "«Выключить» выключает приложение");
   ok(!errs.length, "ошибок в консоли нет" + (errs.length ? ": " + errs.join(" | ") : ""));
   await b.close();
 } finally {

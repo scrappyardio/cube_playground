@@ -1,0 +1,41 @@
+#!/bin/bash
+# Ярлык «Проверка перспективы»: без Терминала. В первый раз ставит библиотеки (уведомление), запускает разбор в фоне
+# и открывает страницу (в Chrome — отдельным окном, иначе в браузере по умолчанию). Если приложение уже запущено —
+# просто открывает страницу. Само выключается через 15 минут после закрытия страницы (или кнопкой «Выключить»).
+APP="$(cd "$(dirname "$0")/../.." && pwd)"
+ROOT="$(dirname "$APP")"
+LOG="$HOME/Library/Logs/Проверка перспективы.log"
+PORT=${SK_PORT:-8765}
+URL="http://127.0.0.1:$PORT"
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+
+notify() { osascript -e "display notification \"$1\" with title \"Проверка перспективы\"" >/dev/null 2>&1 || echo "$1"; }
+fail() {
+  osascript -e "display alert \"Проверка перспективы не запустилась\" message \"$1\" as critical" >/dev/null 2>&1 || echo "$1" >&2
+  exit 1
+}
+alive() { curl -s -m 2 "$URL/ping" 2>/dev/null | grep -q sketch3d; }
+open_page() {
+  if [ -d "/Applications/Google Chrome.app" ]; then
+    open -na "Google Chrome" --args --app="$URL"
+  else
+    open "$URL"
+  fi
+}
+
+mkdir -p "$(dirname "$LOG")"
+if alive; then open_page; exit 0; fi
+# ярлык лежит в папке проекта; если его скопировали в другое место — проект там, где он был в прошлый раз
+REMEMBER="$HOME/Library/Application Support/Проверка перспективы/project"
+[ -f "$ROOT/sketch3d/app.py" ] || ROOT="$(cat "$REMEMBER" 2>/dev/null)"
+[ -n "$ROOT" ] && cd "$ROOT" 2>/dev/null && [ -f sketch3d/app.py ] || fail "Не нашёл папку проекта. Открой ярлык из папки проекта (рядом с папкой sketch3d) хотя бы один раз."
+mkdir -p "$(dirname "$REMEMBER")" && pwd > "$REMEMBER"
+echo "=== $(date) запуск" >>"$LOG"
+if ! sketch3d/install.sh --check; then
+  notify "Первый запуск: ставлю библиотеки, это минута-две…"
+  sketch3d/install.sh >>"$LOG" 2>&1 || fail "Не удалось поставить библиотеки. Подробности — в журнале: $LOG"
+fi
+SK_IDLE_QUIT=${SK_IDLE_QUIT:-900} NO_BROWSER=1 PORT=$PORT nohup sketch3d/.venv/bin/python -W ignore -m sketch3d.app >>"$LOG" 2>&1 &
+for _ in $(seq 60); do alive && break; sleep 0.5; done
+alive || fail "Разбор не запустился. Подробности — в журнале: $LOG"
+open_page

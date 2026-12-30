@@ -27,6 +27,9 @@ from sketch3d.explain import explain_sheet  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOCK = threading.Lock()  # разбор тяжёлый: по одному
+# запуск ярлыком (без Терминала): страница каждые 20 с даёт знать, что открыта; если её давно нет — выключиться
+IDLE_QUIT = float(os.environ.get("SK_IDLE_QUIT", "0"))  # секунд без страницы; 0 — не выключаться
+LAST_SEEN = [time.time()]
 
 
 def run(payload: dict) -> dict:
@@ -73,6 +76,9 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        LAST_SEEN[0] = time.time()
+        if self.path == "/ping":
+            return self._send(200, b"sketch3d", "text/plain")
         name = "index.html" if self.path in ("/", "/index.html") else None
         if not name:
             return self._send(404, b"not found", "text/plain")
@@ -80,6 +86,11 @@ class H(BaseHTTPRequestHandler):
             self._send(200, f.read(), "text/html; charset=utf-8")
 
     def do_POST(self):
+        LAST_SEEN[0] = time.time()
+        if self.path == "/quit":
+            self._send(200, b"bye", "text/plain")
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
         if self.path != "/analyze":
             return self._send(404, b"not found", "text/plain")
         n = int(self.headers.get("Content-Length", 0))
@@ -87,6 +98,7 @@ class H(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(n))
             with LOCK:
                 res = run(payload)
+            LAST_SEEN[0] = time.time()
             self._send(200, json.dumps(res, ensure_ascii=False).encode(), "application/json")
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
@@ -100,10 +112,21 @@ def main():
     print(f"Проверка перспективы: {url}  (остановить — Ctrl+C)")
     if os.environ.get("NO_BROWSER") != "1":
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    if IDLE_QUIT > 0:
+        def watch():
+            while True:
+                time.sleep(15)
+                if not LOCK.locked() and time.time() - LAST_SEEN[0] > IDLE_QUIT:
+                    print("Страницы давно нет — выключаюсь.")
+                    srv.shutdown()
+                    return
+
+        threading.Thread(target=watch, daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    srv.server_close()
 
 
 if __name__ == "__main__":

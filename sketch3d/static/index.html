@@ -11,6 +11,9 @@
   header { display:flex; align-items:baseline; gap:12px; padding:14px 20px 6px }
   header h1 { font-size:18px; margin:0 }
   header span { color:var(--muted) }
+  header .quit { margin-left:auto; color:var(--muted); border:1px solid var(--line) }
+  .off { position:fixed; inset:0; background:rgba(238,240,243,.92); display:flex; align-items:center; justify-content:center; z-index:9; text-align:center; font-size:16px }
+  .off[hidden] { display:none }
   .bar { display:flex; flex-wrap:wrap; gap:8px; padding:6px 20px 10px; align-items:center }
   .grp { display:flex; gap:4px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:4px }
   button, label.btn { font:inherit; border:0; background:transparent; padding:6px 10px; border-radius:7px; cursor:pointer; color:var(--ink) }
@@ -57,7 +60,7 @@
 </style>
 </head>
 <body>
-<header><h1>Проверка перспективы</h1><span>предмет восстанавливается по рисунку; считается на этом компьютере</span></header>
+<header><h1>Проверка перспективы</h1><span>предмет восстанавливается по рисунку; считается на этом компьютере</span><button id="quit" class="quit" title="Выключить приложение. Открыть снова — ярлыком «Проверка перспективы»">Выключить</button></header>
 <div class="bar">
   <div class="grp" role="group" aria-label="Куда вставить">
     <button id="slotRef" aria-pressed="false" title="Следующая картинка (⌘V) станет референсом">1. Референс</button>
@@ -91,6 +94,7 @@
   </div>
   <span id="status"></span>
 </div>
+<div class="off" id="off" hidden><div><h2>Приложение выключено</h2><p>Открой его снова ярлыком «Проверка перспективы». Рисунок на листе сохранится.</p></div></div>
 <main id="main">
   <section class="card" id="refCard">
     <h2>Референс</h2>
@@ -214,7 +218,7 @@
       const n2 = j.issues.filter((i) => i.sev >= 2).length,
         n1 = j.issues.filter((i) => i.sev === 1).length;
       status(`${n2 ? "ошибок: " + n2 : "ошибок нет"}${n1 ? " · заметок: " + n1 : ""} · ${j.sec} с`);
-    } catch (e) { status("Ошибка разбора: " + e.message); S.res = null; }
+    } catch (e) { e instanceof TypeError ? gone() : status("Ошибка разбора: " + e.message); S.res = null; }
     S.busy = false; ui(); draw(); list();
   }
   function list() {
@@ -418,7 +422,14 @@
     if (f) { e.preventDefault(); readFile(f.getAsFile()); }
   });
   ["dragover", "drop"].forEach((ev) => window.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop") { const slot = e.target.closest("#refSlot") ? "ref" : e.target.closest("#drwSlot") ? "drw" : S.slot; S.slot = slot; [...e.dataTransfer.files].forEach(readFile); } }));
-  ui(); status("Вставь рисунок (⌘V). Референс — по желанию.");
+  // приложение, запущенное ярлыком, выключается само, когда страницы давно нет: даём знать, что она открыта
+  function gone() { $("off").hidden = false; status("Приложение выключено."); }
+  const ping = () => fetch("/ping", { cache: "no-store" }).then(() => ($("off").hidden = true)).catch(gone);
+  setInterval(ping, 20000);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && ping());
+  window.addEventListener("focus", ping);
+  $("quit").onclick = () => fetch("/quit", { method: "POST" }).finally(gone);
+  ui(); status("Вставь рисунок (⌘V) или нажми «Рисовать здесь». Референс — по желанию.");
 })();
 </script>
 </body>
