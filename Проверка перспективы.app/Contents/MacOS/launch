@@ -27,23 +27,33 @@ open_page() {
 mkdir -p "$(dirname "$LOG")"
 if alive; then open_page; exit 0; fi
 # Где проект. Обычно ярлык лежит в его папке. Но скачанное из интернета macOS запускает из скрытой копии
-# (…/AppTranslocation/…), где рядом ничего нет: тогда ищем оригинал ярлыка через Spotlight и в «Загрузках»,
-# на «Рабочем столе», в «Документах» (из нескольких копий — самую новую), а не нашли — где проект был в прошлый раз.
+# (…/AppTranslocation/…), где рядом ничего нет: тогда ищем оригинал ярлыка через Spotlight, в домашней папке и в
+# «Загрузках», на «Рабочем столе», в «Документах» (из читаемых копий — самую новую), а не нашли — где проект был в
+# прошлый раз.
 REMEMBER="$HOME/Library/Application Support/Проверка перспективы/project"
+readable() { head -c 1 "$1/sketch3d/app.py" >/dev/null 2>&1; }
 find_project() {
   [ -f "$ROOT/sketch3d/app.py" ] && return 0
-  local r name a cands=()
+  local r name a d cands=() locked=""
   r="$(cat "$REMEMBER" 2>/dev/null)"
-  [ -n "$r" ] && [ -f "$r/sketch3d/app.py" ] || r=""
+  [ -n "$r" ] && readable "$r" || r=""
   # ярлык скопировали в другое место сам — проект там, где был в прошлый раз
   case "$APP" in */AppTranslocation/*) ;; *) [ -n "$r" ] && { ROOT="$r"; return 0; } ;; esac
   name="$(basename "$APP")"
   while IFS= read -r a; do
-    case "$a" in */AppTranslocation/*|"") continue ;; esac
-    [ -f "$(dirname "$a")/sketch3d/app.py" ] && cands+=("$(dirname "$a")/sketch3d/app.py")
+    case "$a" in */AppTranslocation/*|*/.Trash/*|"") continue ;; esac
+    d="$(dirname "$a")"
+    [ -f "$d/sketch3d/app.py" ] || continue
+    # копии в защищённых папках («Загрузки», «Рабочий стол», «Документы») прочитать нельзя — пропустить
+    if readable "$d"; then cands+=("$d/sketch3d/app.py"); else locked="$d"; fi
   done < <(mdfind "kMDItemFSName == \"$name\"" 2>/dev/null
+           find "$HOME" -maxdepth 2 -type d -name "$name" 2>/dev/null
            find "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents" -maxdepth 4 -type d -name "$name" 2>/dev/null)
-  if [ ${#cands[@]} -eq 0 ]; then [ -n "$r" ] && { ROOT="$r"; return 0; }; return 1; fi
+  if [ ${#cands[@]} -eq 0 ]; then
+    [ -n "$r" ] && { ROOT="$r"; return 0; }
+    [ -n "$locked" ] && { ROOT="$locked"; return 0; }  # ниже — подсказка перенести проект
+    return 1
+  fi
   ROOT="$(dirname "$(dirname "$(ls -t "${cands[@]}" | head -1)")")"
 }
 find_project && cd "$ROOT" || fail "Не нашёл папку проекта. Положи ярлык в папку проекта (рядом с папкой sketch3d) и открой его оттуда."
