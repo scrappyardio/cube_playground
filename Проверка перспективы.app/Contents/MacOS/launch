@@ -49,9 +49,14 @@ find_project() {
 find_project && cd "$ROOT" || fail "Не нашёл папку проекта. Положи ярлык в папку проекта (рядом с папкой sketch3d) и открой его оттуда."
 mkdir -p "$(dirname "$REMEMBER")" && pwd > "$REMEMBER"
 echo "=== $(date) запуск" >>"$LOG"
-if ! sketch3d/install.sh --check; then
+# файлы, скачанные из интернета, macOS запускать напрямую не даёт («Operation not permitted»), а читать — даёт:
+# поэтому скрипт передаётся bash, а не запускается сам
+if ! head -c 1 sketch3d/app.py >/dev/null 2>&1; then
+  fail "macOS не даёт открыть файлы проекта в папке «$(basename "$(dirname "$ROOT")")». Разреши доступ: Системные настройки → Конфиденциальность и безопасность → Файлы и папки → Проверка перспективы. Или перенеси папку проекта в свою домашнюю папку и открой ярлык оттуда."
+fi
+if ! bash sketch3d/install.sh --check; then
   notify "Первый запуск: ставлю библиотеки, это минута-две…"
-  sketch3d/install.sh >>"$LOG" 2>&1 || fail "Не удалось поставить библиотеки: $(tail -n 3 "$LOG" | cut -c1-200 | tr '\n' ' ')
+  bash sketch3d/install.sh >>"$LOG" 2>&1 || fail "Не удалось поставить библиотеки: $(tail -n 3 "$LOG" | cut -c1-200 | tr '\n' ' ')
 Весь журнал: $LOG"
 fi
 SK_IDLE_QUIT=${SK_IDLE_QUIT:-900} NO_BROWSER=1 PORT=$PORT nohup sketch3d/.venv/bin/python -W ignore -m sketch3d.app >>"$LOG" 2>&1 &
