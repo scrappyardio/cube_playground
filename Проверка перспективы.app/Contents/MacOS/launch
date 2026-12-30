@@ -71,6 +71,20 @@ if ! bash sketch3d/install.sh --check; then
   bash sketch3d/install.sh >>"$LOG" 2>&1 || fail "Не удалось поставить библиотеки: $(tail -n 3 "$LOG" | cut -c1-200 | tr '\n' ' ')
 Весь журнал: $LOG"
 fi
+# порт занят: старой копией этого же приложения (из Терминала или прежней версии — она не отвечает на /ping) —
+# закрыть её; чужой программой — взять соседний порт
+listening() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null; }
+if [ -n "$(listening "$PORT")" ]; then
+  for p in $(listening "$PORT"); do
+    ps -o command= -p "$p" 2>/dev/null | grep -q "sketch3d.app" && { echo "закрываю старую копию (pid $p)" >>"$LOG"; kill "$p"; }
+  done
+  for _ in 1 2 3 4 5 6; do [ -z "$(listening "$PORT")" ] && break; sleep 0.5; done
+  if [ -n "$(listening "$PORT")" ]; then
+    for q in $(seq 8766 8785); do [ -z "$(listening "$q")" ] && { PORT=$q; break; }; done
+    URL="http://127.0.0.1:$PORT"
+    echo "порт ${SK_PORT:-8765} занят другой программой — беру $PORT" >>"$LOG"
+  fi
+fi
 SK_IDLE_QUIT=${SK_IDLE_QUIT:-900} NO_BROWSER=1 PORT=$PORT nohup sketch3d/.venv/bin/python -W ignore -m sketch3d.app >>"$LOG" 2>&1 &
 for _ in $(seq 60); do alive && break; sleep 0.5; done
 alive || fail "Разбор не запустился: $(tail -n 3 "$LOG" | cut -c1-200 | tr '\n' ' ')
