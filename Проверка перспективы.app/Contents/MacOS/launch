@@ -11,7 +11,8 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PAT
 
 notify() { osascript -e "display notification \"$1\" with title \"Проверка перспективы\"" >/dev/null 2>&1 || echo "$1"; }
 fail() {
-  osascript -e "display alert \"Проверка перспективы не запустилась\" message \"$1\" as critical" >/dev/null 2>&1 || echo "$1" >&2
+  local msg="${1//\"/}"; msg="${msg//\\/}"
+  osascript -e "display alert \"Проверка перспективы не запустилась\" message \"$msg\" as critical" >/dev/null 2>&1 || echo "$msg" >&2
   exit 1
 }
 alive() { curl -s -m 2 "$URL/ping" 2>/dev/null | grep -q sketch3d; }
@@ -50,9 +51,11 @@ mkdir -p "$(dirname "$REMEMBER")" && pwd > "$REMEMBER"
 echo "=== $(date) запуск" >>"$LOG"
 if ! sketch3d/install.sh --check; then
   notify "Первый запуск: ставлю библиотеки, это минута-две…"
-  sketch3d/install.sh >>"$LOG" 2>&1 || fail "Не удалось поставить библиотеки. Подробности — в журнале: $LOG"
+  sketch3d/install.sh >>"$LOG" 2>&1 || fail "Не удалось поставить библиотеки: $(tail -n 3 "$LOG" | cut -c1-200 | tr '\n' ' ')
+Весь журнал: $LOG"
 fi
 SK_IDLE_QUIT=${SK_IDLE_QUIT:-900} NO_BROWSER=1 PORT=$PORT nohup sketch3d/.venv/bin/python -W ignore -m sketch3d.app >>"$LOG" 2>&1 &
 for _ in $(seq 60); do alive && break; sleep 0.5; done
-alive || fail "Разбор не запустился. Подробности — в журнале: $LOG"
+alive || fail "Разбор не запустился: $(tail -n 3 "$LOG" | cut -c1-200 | tr '\n' ' ')
+Весь журнал: $LOG"
 open_page

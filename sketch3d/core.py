@@ -1886,7 +1886,9 @@ def render(path: str, r: dict, out: str):
                 cv2.line(vis, tuple(np.round(p0).astype(int)), tuple(np.round(p1).astype(int)), (60, 170, 60), 2 if v else 1, cv2.LINE_AA)
         for b in o["bad"]:
             cv2.line(vis, tuple(np.round(b["a"]).astype(int)), tuple(np.round(b["b"]).astype(int)), (40, 40, 220), 3, cv2.LINE_AA)
-        txt = f"{o.get('kind', '')}  {'NOT A CUBE ' if o.get('not_cube') else ''}{':'.join(f'{x / min(o['dims']):.2f}' for x in sorted(o['dims']))}  bad {len(o['bad'])}"
+        dims = sorted(o["dims"])
+        ratio = ":".join(f"{x / dims[0]:.2f}" for x in dims)
+        txt = f"{o.get('kind', '')}  {'NOT A CUBE ' if o.get('not_cube') else ''}{ratio}  bad {len(o['bad'])}"
         org = (12, 28 + 26 * k) if "bbox" not in o else (int(o["bbox"][0][0]), max(16, int(o["bbox"][0][1]) - 8))
         cv2.putText(vis, txt, org, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (40, 40, 180), 1, cv2.LINE_AA)
     cv2.imwrite(out, vis)
