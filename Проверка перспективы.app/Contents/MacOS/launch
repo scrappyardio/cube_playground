@@ -25,10 +25,27 @@ open_page() {
 
 mkdir -p "$(dirname "$LOG")"
 if alive; then open_page; exit 0; fi
-# ярлык лежит в папке проекта; если его скопировали в другое место — проект там, где он был в прошлый раз
+# Где проект. Обычно ярлык лежит в его папке. Но скачанное из интернета macOS запускает из скрытой копии
+# (…/AppTranslocation/…), где рядом ничего нет: тогда ищем оригинал ярлыка через Spotlight и в «Загрузках»,
+# на «Рабочем столе», в «Документах» (из нескольких копий — самую новую), а не нашли — где проект был в прошлый раз.
 REMEMBER="$HOME/Library/Application Support/Проверка перспективы/project"
-[ -f "$ROOT/sketch3d/app.py" ] || ROOT="$(cat "$REMEMBER" 2>/dev/null)"
-[ -n "$ROOT" ] && cd "$ROOT" 2>/dev/null && [ -f sketch3d/app.py ] || fail "Не нашёл папку проекта. Открой ярлык из папки проекта (рядом с папкой sketch3d) хотя бы один раз."
+find_project() {
+  [ -f "$ROOT/sketch3d/app.py" ] && return 0
+  local r name a cands=()
+  r="$(cat "$REMEMBER" 2>/dev/null)"
+  [ -n "$r" ] && [ -f "$r/sketch3d/app.py" ] || r=""
+  # ярлык скопировали в другое место сам — проект там, где был в прошлый раз
+  case "$APP" in */AppTranslocation/*) ;; *) [ -n "$r" ] && { ROOT="$r"; return 0; } ;; esac
+  name="$(basename "$APP")"
+  while IFS= read -r a; do
+    case "$a" in */AppTranslocation/*|"") continue ;; esac
+    [ -f "$(dirname "$a")/sketch3d/app.py" ] && cands+=("$(dirname "$a")/sketch3d/app.py")
+  done < <(mdfind "kMDItemFSName == \"$name\"" 2>/dev/null
+           find "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents" -maxdepth 4 -type d -name "$name" 2>/dev/null)
+  if [ ${#cands[@]} -eq 0 ]; then [ -n "$r" ] && { ROOT="$r"; return 0; }; return 1; fi
+  ROOT="$(dirname "$(dirname "$(ls -t "${cands[@]}" | head -1)")")"
+}
+find_project && cd "$ROOT" || fail "Не нашёл папку проекта. Положи ярлык в папку проекта (рядом с папкой sketch3d) и открой его оттуда."
 mkdir -p "$(dirname "$REMEMBER")" && pwd > "$REMEMBER"
 echo "=== $(date) запуск" >>"$LOG"
 if ! sketch3d/install.sh --check; then
