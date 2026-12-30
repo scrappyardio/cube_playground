@@ -49,6 +49,28 @@
   .legend i { display:inline-block; width:22px; height:0; border-top:3px solid; margin-top:9px }
   .spin { display:inline-block; width:12px; height:12px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:r 0.8s linear infinite; vertical-align:-2px }
   @keyframes r { to { transform:rotate(360deg) } }
+  .score { display:flex; gap:14px; align-items:center; margin-bottom:10px }
+  .score[hidden], .good[hidden], .jrow[hidden] { display:none }
+  .ring { position:relative; width:92px; height:92px; flex:none }
+  .ring svg { width:92px; height:92px; transform:rotate(-90deg) }
+  .ring b { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:30px }
+  .score h3 { margin:0 0 2px; font-size:18px }
+  .score p { margin:0 0 6px; color:var(--muted); font-size:12.5px }
+  .part { font-size:12px; color:var(--muted); display:flex; justify-content:space-between; margin-top:4px }
+  .sbar { height:5px; background:#eceff2; border-radius:3px; overflow:hidden } .sbar i { display:block; height:100% }
+  ul.good { list-style:none; margin:0 0 10px; padding:0; font-size:13px } ul.good li { padding:2px 0 2px 20px; position:relative }
+  ul.good li::before { position:absolute; left:2px; font-weight:700 } ul.good li.y::before { content:"✓"; color:var(--ok) } ul.good li.n::before { content:"✗"; color:var(--warn) }
+  .jrow { display:flex; gap:6px; margin-bottom:10px }
+  .modal { position:fixed; inset:0; background:rgba(20,24,30,.45); display:flex; align-items:flex-start; justify-content:center; z-index:8; overflow:auto; padding:40px 12px }
+  .modal[hidden] { display:none }
+  .modal .card { width:min(860px,100%) }
+  .jstats { display:flex; gap:18px; flex-wrap:wrap; margin:4px 0 8px; font-size:13px } .jstats b { font-size:20px; display:block }
+  .goal { padding:8px 10px; border-radius:8px; background:#f1f3f6; font-size:13px; margin-bottom:10px } .goal.ok { background:#e5f3ea; color:#1f6b42 }
+  .entry { display:grid; grid-template-columns:160px 64px 1fr auto; gap:12px; align-items:center; border-top:1px solid var(--line); padding:10px 0 }
+  .entry img { width:160px; border-radius:6px; border:1px solid var(--line); background:#fff }
+  .entry .sc { font-size:26px; font-weight:700; text-align:center }
+  .entry .meta { font-size:12.5px; color:var(--muted) } .entry .meta b { color:var(--ink); font-size:14px }
+  .entry .acts { display:flex; flex-direction:column; gap:4px }
   .pad { position:relative; width:100% }
   .pad canvas { display:block; width:100%; height:auto; background:#fff; border-radius:8px; touch-action:none; cursor:crosshair }
   .pad .hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none }
@@ -60,7 +82,7 @@
 </style>
 </head>
 <body>
-<header><h1>Проверка перспективы</h1><span>предмет восстанавливается по рисунку; считается на этом компьютере</span><button id="quit" class="quit" title="Выключить приложение. Открыть снова — ярлыком «Проверка перспективы»">Выключить</button></header>
+<header><h1>Проверка перспективы</h1><span>предмет восстанавливается по рисунку; считается на этом компьютере</span><button id="journalBtn" class="quit" style="margin-left:auto" title="Сохранённые рисунки и прогресс">Журнал</button><button id="quit" class="quit" style="margin-left:0" title="Выключить приложение. Открыть снова — ярлыком «Проверка перспективы»">Выключить</button></header>
 <div class="bar">
   <div class="grp" role="group" aria-label="Куда вставить">
     <button id="slotRef" aria-pressed="false" title="Следующая картинка (⌘V) станет референсом">1. Референс</button>
@@ -95,6 +117,13 @@
   <span id="status"></span>
 </div>
 <div class="off" id="off" hidden><div><h2>Приложение выключено</h2><p>Открой его снова ярлыком «Проверка перспективы». Рисунок на листе сохранится.</p></div></div>
+<div class="modal" id="jModal" hidden><div class="card">
+  <div style="display:flex;align-items:center;gap:8px"><h2 style="margin:0;flex:1">Журнал</h2>
+    <button id="jExport" title="Скачать журнал файлом (JSON)">Скачать журнал</button>
+    <label class="btn" title="Добавить записи из скачанного журнала (повторы не дублируются)">Загрузить из файла<input id="jImport" type="file" accept=".json,application/json" hidden></label>
+    <button id="jClose" class="go">Закрыть</button></div>
+  <div id="jBody"></div>
+</div></div>
 <main id="main">
   <section class="card" id="refCard">
     <h2>Референс</h2>
@@ -115,6 +144,7 @@
       <button id="check" class="go" title="Разобрать рисунок (Enter)">Разобрать</button>
     </div>
     <div class="chips">
+      <button class="chip" data-l="axes" aria-pressed="true" title="Рёбра в цвет своего направления: оранжевые, синие, розовые. Рёбра одного цвета должны сходиться в одну точку схода">Направления рёбер</button>
       <button class="chip" data-l="model" aria-pressed="true">Предмет</button>
       <button class="chip" data-l="fix" aria-pressed="true">Как надо</button>
       <button class="chip" data-l="bad" aria-pressed="true">Неверные линии</button>
@@ -129,6 +159,12 @@
     </div>
   </section>
   <aside class="card">
+    <div class="score" id="scoreCard" hidden>
+      <div class="ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" fill="none" stroke="#eceff2" stroke-width="3.2"/><circle id="scoreArc" cx="18" cy="18" r="15.5" fill="none" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="0 100" pathLength="100"/></svg><b id="scoreNum"></b></div>
+      <div style="flex:1;min-width:0"><h3 id="scoreGrade"></h3><p id="scoreSum"></p><div id="scoreParts"></div></div>
+    </div>
+    <div class="jrow" id="jrow" hidden><button id="toJournal" class="go" title="Сохранить рисунок и разбор в журнал">В журнал</button></div>
+    <ul class="good" id="good" hidden></ul>
     <h2>Что поправить</h2>
     <ul class="issues" id="issues"><li data-sev="0"><h3>Вставь рисунок</h3><p>Разбор займёт от 10 секунд до 1–2 минут (у срезанных форм и листов с несколькими предметами — дольше).</p></li></ul>
     <p class="small" style="margin-top:10px">Щелчок по замечанию оставит на рисунке только его. Ещё раз — показать всё.</p>
@@ -137,8 +173,9 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false, mode: "image", strokes: [], pen: "solid", editing: false };
+  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false, journal: [], mode: "image", strokes: [], pen: "solid", editing: false };
   try { const c = JSON.parse(localStorage.getItem("sketch3d.ui") || "{}"); S.intent = ["auto", "cube", "box", "cut", "boxes", "vps"].includes(c.intent) ? c.intent : c.cube ? "cube" : "auto"; S.strict = ["auto", "clean", "sketch", "rough"].includes(c.strict) ? c.strict : "auto"; Object.assign(S.layers, c.layers || {}); } catch {}
+  if (S.layers.axes === undefined) S.layers.axes = true;
   const save = () => { try { localStorage.setItem("sketch3d.ui", JSON.stringify({ intent: S.intent, strict: S.strict, layers: S.layers })); } catch {} };
   try { S.strokes = JSON.parse(localStorage.getItem("sketch3d.strokes") || "[]"); } catch {}
   const saveStrokes = () => { try { localStorage.setItem("sketch3d.strokes", JSON.stringify(S.strokes)); } catch {} };
@@ -206,6 +243,7 @@
     }
     if (!S.drw) return;
     S.busy = true; ui(); status("Восстанавливаю предмет…", true);
+    $("scoreCard").hidden = $("jrow").hidden = $("good").hidden = true;
     $("issues").innerHTML = '<li data-sev="0"><h3>Разбираю…</h3><p>Ищу три направления рёбер, подгоняю предмет и камеру, пробую срезы.</p></li>';
     try {
       const png = await toPNG(S.drw);
@@ -219,7 +257,21 @@
         n1 = j.issues.filter((i) => i.sev === 1).length;
       status(`${n2 ? "ошибок: " + n2 : "ошибок нет"}${n1 ? " · заметок: " + n1 : ""} · ${j.sec} с`);
     } catch (e) { e instanceof TypeError ? gone() : status("Ошибка разбора: " + e.message); S.res = null; }
-    S.busy = false; ui(); draw(); list();
+    S.busy = false; ui(); draw(); list(); showScore();
+  }
+  const scColor = (v) => (v >= 90 ? "#2e8b57" : v >= 75 ? "#5b9a3c" : v >= 60 ? "#b5832a" : "#c0392b");
+  function showScore() {
+    const sc = S.res && S.res.score;
+    $("scoreCard").hidden = $("jrow").hidden = $("good").hidden = !sc;
+    if (!sc) return;
+    $("scoreNum").textContent = sc.score;
+    $("scoreArc").setAttribute("stroke", scColor(sc.score));
+    $("scoreArc").setAttribute("stroke-dasharray", `${sc.score} 100`);
+    $("scoreGrade").textContent = sc.grade;
+    $("scoreSum").textContent = sc.summary;
+    $("scoreParts").innerHTML = sc.parts.map((p) => `<div class="part"><span>${esc(p.name)}</span><span>${p.val}</span></div><div class="sbar"><i style="width:${p.val}%;background:${scColor(p.val)}"></i></div>`).join("");
+    $("good").innerHTML = sc.good.map((g) => `<li class="${g.ok ? "y" : "n"}"${g.axis !== undefined ? ` style="color:${sc.axis_colors[g.axis]}"` : ""}>${esc(g.text)}</li>`).join("");
+    $("toJournal").disabled = false; $("toJournal").textContent = "В журнал";
   }
   function list() {
     const ul = $("issues");
@@ -254,6 +306,13 @@
     const dim = sel ? 0.25 : 1;
     const sw = Math.max(W, H) / 400;
     const objs = r ? (r.objects || [r]) : [];
+    if (r && S.layers.axes && S.res.axes && S.res.score) {
+      const cols = S.res.score.axis_colors;
+      objs.forEach((o, n) => (o.drawn || []).forEach(([a, b], k) => {
+        const j = (S.res.axes[n] || [])[k];
+        if (j >= 0) svg += seg(a, b, "", `stroke="${cols[j]}" stroke-width="${2.2 * sw}" stroke-linecap="round" opacity="${0.8 * (sel ? 0.4 : 1)}"`);
+      }));
+    }
     objs.forEach((o, n) => {
       if (!o.A) return;
       // при выбранном замечании модель его предмета — ярче, остальные — бледнее
@@ -362,6 +421,7 @@
   function startDrawing() {
     S.mode = "draw"; S.editing = true; S.slot = "drw";
     S.res = null; S.sel = null; S.anchors = []; S.picking = false;
+    $("scoreCard").hidden = $("jrow").hidden = $("good").hidden = true;
     $("issues").innerHTML = '<li data-sev="0"><h3>Нарисуй куб или коробку</h3><p>Разбор займёт от 10 секунд до 1–2 минут.</p></li>';
     ui(); draw(); status("Рисуй на листе. «Разобрать» или Enter — проверить.");
   }
@@ -372,10 +432,94 @@
   $("edit").onclick = () => startDrawing();
   $("check").onclick = () => { S.useAnchors = false; analyze(); };
   window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("jModal").hidden) return ($("jModal").hidden = true);
+    if (!$("jModal").hidden) return;
     if (S.mode !== "draw" || !S.editing || S.busy || e.target.closest("input")) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); $("undo").click(); }
     else if (e.key === "Enter" && S.strokes.length) { e.preventDefault(); $("check").click(); }
   });
+  // журнал: хранится у приложения (файлом на компьютере), страница только показывает
+  const hash = (t) => { let h = 2166136261; for (let i = 0; i < t.length; i += 7) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + t.length.toString(36); };
+  async function jCall(path, body) {
+    const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+    S.journal = await r.json();
+    return S.journal;
+  }
+  // миниатюра: рисунок, предмет (зелёный пунктир) и неверные линии (красным), 320 px в ширину
+  function thumb() {
+    return new Promise((res) => {
+      const im = new Image();
+      im.onload = () => {
+        const r = S.res.result, W = r.image[0], H = r.image[1], k = 320 / W, c = document.createElement("canvas");
+        c.width = 320; c.height = Math.round(H * k);
+        const x = c.getContext("2d");
+        x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.globalAlpha = 0.85; x.drawImage(im, 0, 0, c.width, c.height); x.globalAlpha = 1;
+        const line = (a, b, col, w, dash) => { x.strokeStyle = col; x.lineWidth = w; x.setLineDash(dash || []); x.beginPath(); x.moveTo(a[0] * k, a[1] * k); x.lineTo(b[0] * k, b[1] * k); x.stroke(); };
+        (r.objects || [r]).forEach((o) => {
+          if (!o.A) return;
+          o.A.forEach((a, i) => o.visible[i] && line(a, o.B[i], "#2e8b57", 1.2, [4, 3]));
+          (o.bad || []).forEach((b) => line(b.a, b.b, "#d23c3c", 2));
+        });
+        res(c.toDataURL("image/jpeg", 0.8));
+      };
+      im.src = S.drw;
+    });
+  }
+  $("toJournal").onclick = async () => {
+    if (!S.res || !S.res.score) return;
+    const sc = S.res.score, id = hash(S.drw + S.intent + S.strict);
+    if (S.journal.some((e) => e.id === id) || (await jCall("/journal")).some((e) => e.id === id)) { $("toJournal").textContent = "Уже в журнале"; $("toJournal").disabled = true; return; }
+    const entry = { id, t: Date.now(), score: sc.score, grade: sc.grade, summary: sc.summary, intent: S.intent, strict: S.strict, source: S.mode === "draw" ? "pad" : "paste",
+      issues: S.res.issues.filter((i) => i.sev >= 1 && i.kind !== "fix_all").slice(0, 3).map((i) => i.title), thumb: await thumb() };
+    if (S.mode === "draw") entry.strokes = S.strokes; else entry.drawing = S.drw;
+    await jCall("/journal/add", { entry });
+    $("toJournal").textContent = "В журнале ✓"; $("toJournal").disabled = true;
+    status("Сохранено в журнал.");
+  };
+  const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c);
+  function jRender() {
+    const items = S.journal.slice().sort((a, b) => b.t - a.t), last = items.slice(0, 10);
+    let o = "";
+    if (!items.length) o = '<p class="small">Пока пусто. После разбора нажми «В журнал» — рисунок, балл и замечания сохранятся здесь.</p>';
+    else {
+      const mean = Math.round(last.reduce((s, e) => s + e.score, 0) / last.length), hi = last.filter((e) => e.score >= 90).length, lo = last.filter((e) => e.score < 75).length;
+      const goal = last.length >= 10 && hi >= 8 && lo === 0;
+      o += `<div class="jstats"><div><b>${mean}</b>средний балл последних ${last.length}</div><div><b>${hi}</b>на 90 и выше</div><div><b>${lo}</b>ниже 75</div><div><b>${items.length}</b>всего ${plural(items.length, "рисунок", "рисунка", "рисунков")}</div></div>`;
+      o += `<div class="goal${goal ? " ok" : ""}">${goal ? "✓ Стабильно: 8 из 10 последних на 90+ и ни одного ниже 75 — можно двигаться дальше." : `Цель: 8 из 10 последних на 90+ и ни одного ниже 75${last.length < 10 ? ` (нужно ещё ${10 - last.length} ${plural(10 - last.length, "запись", "записи", "записей")})` : ""}.`}</div>`;
+      o += items.map((e) => `<div class="entry"><img src="${e.thumb}" alt=""><div class="sc" style="color:${scColor(e.score)}">${e.score}</div>
+        <div class="meta"><b>${esc(e.grade)}</b> · ${new Date(e.t).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}<br>${esc(e.summary || "")}${(e.issues || []).length ? "<br>" + e.issues.map(esc).join("<br>") : ""}</div>
+        <div class="acts"><button data-open="${e.id}">На лист</button><button data-del="${e.id}">Удалить</button></div></div>`).join("");
+    }
+    $("jBody").innerHTML = o;
+  }
+  $("journalBtn").onclick = async () => { $("jModal").hidden = false; $("jBody").innerHTML = '<p class="small">Загружаю…</p>'; try { await jCall("/journal"); jRender(); } catch { gone(); } };
+  $("jClose").onclick = () => ($("jModal").hidden = true);
+  $("jModal").addEventListener("click", async (e) => {
+    if (e.target === $("jModal")) return ($("jModal").hidden = true);
+    const del = e.target.closest("[data-del]"), op = e.target.closest("[data-open]");
+    if (del) {
+      // удаление в два нажатия
+      if (del.dataset.sure) { await jCall("/journal/delete", { id: del.dataset.del }); jRender(); }
+      else { del.dataset.sure = "1"; del.textContent = "Точно удалить?"; setTimeout(() => { if (del.isConnected) { delete del.dataset.sure; del.textContent = "Удалить"; } }, 3000); }
+    } else if (op) {
+      const en = S.journal.find((x) => x.id === op.dataset.open);
+      if (!en) return;
+      $("jModal").hidden = true;
+      if (en.strokes) { S.strokes = en.strokes; saveStrokes(); startDrawing(); }
+      else if (en.drawing) setImage("drw", en.drawing);
+    }
+  });
+  $("jExport").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(S.journal)], { type: "application/json" }));
+    a.download = `журнал-перспективы-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+  };
+  $("jImport").onchange = (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const r = new FileReader();
+    r.onload = async () => { try { const d = JSON.parse(r.result); await jCall("/journal/import", { entries: Array.isArray(d) ? d : d.entries || [] }); jRender(); } catch (er) { alert("Не удалось прочитать файл: " + er.message); } };
+    r.readAsText(f); e.target.value = "";
+  };
   // управление
   $("slotRef").onclick = () => { S.slot = "ref"; ui(); status("Следующая картинка (⌘V) станет референсом."); };
   $("slotDrw").onclick = () => { S.slot = "drw"; ui(); status("Следующая картинка (⌘V) станет твоим рисунком."); };

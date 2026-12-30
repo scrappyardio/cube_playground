@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from sketch3d.score import line_axes
+
 KIND_RU = {
     "cube": "куб",
     "box": "коробка",
@@ -18,6 +20,7 @@ KIND_RU = {
     "wedge": "клин (трёхгранная призма)",
     "cut_two": "коробка с двумя срезами",
 }
+AXIS_ONE = ("Оранжевое", "Синее", "Розовое")  # ребро — в цвет его направления (слой «Направления рёбер»)
 SLIGHT = 1.15  # рёбра длиннее на столько и больше — «немного вытянут» (если модель «куб» хуже хотя бы в 2 раза)
 
 
@@ -73,6 +76,12 @@ def _auto_note(r: dict) -> list[dict]:
     return [{"sev": 0, "kind": "auto_type", "title": title, "text": t + " Если это не так — выбери, что нарисовано, вручную.", "marks": {}}]
 
 
+def _who(axes, line) -> str:
+    """«Оранжевое» и т. п. — цвет направления линии, если оно понятно."""
+    j = axes[line][0] if 0 <= line < len(axes) else -1
+    return AXIS_ONE[j] if j >= 0 else ""
+
+
 def explain(r: dict, cube_intent: bool = False) -> list[dict]:
     if r.get("kind") == "vps":
         return _auto_note(r) + explain_vps(r)
@@ -94,7 +103,10 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
                     "text": f"По штрихам рисунка (двойные штрихи, рваность линий) он похож на {names.get(sa['level'])}: вероятность "
                     f"«набросок» — {sa['p_sketch']:.0%}. Если не так — выбери строгость вручную.", "marks": {}})
     out += _auto_note(r)
-    out.append({"sev": 0, "kind": "shape", "title": f"Форма: {shape}", "text": "Так рисунок понят: зелёный пунктир — восстановленный предмет при одной камере, по нему проверяются все линии.", "marks": {}})
+    out.append({"sev": 0, "kind": "shape", "title": f"Форма: {shape}", "text": "Так программа поняла рисунок: зелёный пунктир — "
+                f"{shape}, восстановленный по твоим линиям при одной камере. Все замечания — относительно него. Если понято не так, "
+                "выбери вверху, что нарисовано.", "marks": {}})
+    axes = line_axes(r)
 
     # углы не на месте: неверные линии, чей «плохой» конец (дальше от своего ребра модели) у одного угла модели
     bad = r.get("bad", [])
@@ -120,7 +132,8 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
                     "sev": 2,
                     "kind": "corner",
                     "title": f"Угол не на месте — на {round(100 * shift / size)}% размера",
-                    "text": f"{len(group)} {'ребра сходятся' if len(group) < 5 else 'рёбер сходятся'} в угол не там, где его требуют остальные рёбра и перспектива. Стрелка показывает, куда сдвинуть угол; пунктир — как пойдут его рёбра.",
+                    "text": f"Здесь сходятся {len(group)} {'ребра' if len(group) < 5 else 'рёбер'}, но при этой перспективе угол должен быть в другом "
+                    "месте — стрелка показывает куда. Сдвинь угол и проведи рёбра по пунктиру: тогда каждое пойдёт в свою точку схода.",
                     "marks": {
                         "draw": [b["line"] for b in group],
                         "arrow": [_seg(src, v)],
@@ -139,8 +152,11 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
             {
                 "sev": 2 if strong else 1,
                 "kind": "line",
-                "title": f"Линия повёрнута на {b['angle']:.0f}°" if rotated else f"Линия в стороне от ребра — на {round(100 * b['off'] / size)}% размера",
-                "text": ("Ребро не идёт в свою точку схода: " if rotated else "Линия не ложится на ребро предмета: ") + "пунктир показывает, где оно должно быть при той же перспективе.",
+                "title": (f"{who} ребро повёрнуто на {b['angle']:.0f}°" if rotated else f"{who} ребро в стороне — на {round(100 * b['off'] / size)}% размера")
+                if (who := _who(axes, b["line"])) else (f"Линия повёрнута на {b['angle']:.0f}°" if rotated else f"Линия в стороне от ребра — на {round(100 * b['off'] / size)}% размера"),
+                "text": (f"Рёбра одного цвета должны сходиться в одну точку схода, а это уходит мимо на {b['angle']:.0f}°. " if rotated
+                         else "Направление верное, но ребро проведено не там, где его требуют соседние рёбра. ")
+                + "Пунктир — как его провести при той же перспективе.",
                 "marks": {"draw": [b["line"]], "fix": [_seg(A[b["edge"]], B[b["edge"]])]},
             }
         )
@@ -273,7 +289,7 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
             marks = {"draw": [b["line"] for b in cm["bad"]], "fix": [_seg(a, b) for a, b in zip(Ac, Bc)]}
             how = "Зелёный пунктир — куб при той же перспективе; красным — линии, которые с ним расходятся."
         if r.get("not_cube"):
-            out.append({"sev": 2, "kind": "cube", "title": f"Не куб: рёбра одного направления длиннее на {pct}%", "text": "Если восстановить предмет по перспективе, рёбра одного направления заметно длиннее остальных — нарисован брусок, а не куб. " + how, "marks": marks})
+            out.append({"sev": 2, "kind": "cube", "title": f"Не куб: рёбра одного направления длиннее на {pct}%", "text": "Если восстановить предмет по перспективе, рёбра одного направления заметно длиннее остальных — получается брусок, а не куб. Укороти их (или удлини остальные). " + how, "marks": marks})
         elif r.get("cube_slight", ratio >= SLIGHT and r.get("cube_worse", 0) >= 2):
             out.append({"sev": 1, "kind": "cube_slight", "title": f"Куб немного вытянут — на {pct}%", "text": "Небольшая неточность, но её видно. " + how, "marks": marks})
     elif r.get("boxes") and len(r["boxes"]) > 1:
@@ -283,7 +299,7 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
             out.append({"sev": 0, "kind": "proportions", "title": f"Коробка {k + 1}: пропорции {txt}", "text": "Длины рёбер коробки в пространстве (по перспективе рисунка).", "marks": {}})
     else:
         txt = " : ".join(f"{x:.2f}".replace(".", ",") for x in sorted(d / d.min()))
-        out.append({"sev": 0, "kind": "proportions", "title": f"Пропорции {txt}", "text": "Длины рёбер предмета в пространстве (по перспективе рисунка).", "marks": {}})
+        out.append({"sev": 0, "kind": "proportions", "title": f"Пропорции {txt}", "text": "Так соотносятся длины рёбер предмета в пространстве, если восстановить его по перспективе рисунка.", "marks": {}})
     rank = {"anchor_bad": -1, "anchor_fix": -1, "cube": 0, "own_camera": 0, "shape_bad": 0, "corner": 1, "line": 2, "missing": 3}
     out.sort(key=lambda i: (-i["sev"], rank.get(i["kind"], 5)))
     # «как надо» — предмет целиком при той же камере, проведённый по верным линиям рисунка: в каждом замечании
@@ -309,8 +325,8 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
                 "sev": 0,
                 "kind": "fix_all",
                 "title": "Как надо: предмет целиком",
-                "text": "Зелёный пунктир — предмет при одной камере, проведённый по верным линиям рисунка (тонко — невидимые "
-                "рёбра). Красным — линии, которые с ним расходятся; стрелки — куда сдвинуть углы. Перерисуй красное по пунктиру.",
+                "text": "Зелёный пунктир — тот же предмет без ошибок, проведённый по верным линиям рисунка (тонко — невидимые "
+                "рёбра). Красное — что с ним разошлось; стрелки — куда сдвинуть углы. Перерисуй красное по пунктиру — и рисунок сойдётся.",
                 "marks": {"draw": draw_all, "box": box_v, "boxh": box_h, "arrow": arrows},
             },
         )

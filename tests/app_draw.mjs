@@ -4,11 +4,14 @@
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import path from "node:path";
+import os from "node:os";
+import fs from "node:fs";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 const root = path.resolve(new URL("..", import.meta.url).pathname);
+const JOURNAL = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sk-journal-")), "journal.json");
 const PORT = 8790 + Math.floor(Math.random() * 9);
-const srv = spawn(root + "/sketch3d/.venv/bin/python", ["-W", "ignore", "-m", "sketch3d.app"], { cwd: root, env: { ...process.env, NO_BROWSER: "1", PORT: String(PORT) }, stdio: "ignore" });
+const srv = spawn(root + "/sketch3d/.venv/bin/python", ["-W", "ignore", "-m", "sketch3d.app"], { cwd: root, env: { ...process.env, NO_BROWSER: "1", PORT: String(PORT), SK_JOURNAL: JOURNAL }, stdio: "ignore" });
 let fails = 0;
 const ok = (c, msg) => { console.log(`  ${c ? "✓" : "✗"} ${msg}`); if (!c) fails++; };
 
@@ -60,6 +63,14 @@ try {
   ok(st.startsWith("ошибок нет"), `правильный куб — ошибок нет (${st})`);
   ok(titles.some((t) => /Форма: куб/.test(t)), "форма — куб");
   ok(titles.some((t) => /Строгость: набросок \(рисунок на странице\)/.test(t)), "строгость для рисунка на странице — набросок");
+  // балл и журнал
+  const score = +(await pg.textContent("#scoreNum"));
+  ok(score >= 90 && (await pg.textContent("#scoreGrade")) === "Отлично", `балл правильного куба ${score} — «${await pg.textContent("#scoreGrade")}»`);
+  ok((await pg.$$("#scoreParts .sbar")).length === 4 && (await pg.$$eval("#good li.y", (x) => x.length)) >= 3, "разбивка балла из 4 частей и что получилось");
+  ok((await pg.$$eval("#drwSlot svg line[stroke='#d9772b'], #drwSlot svg line[stroke='#3b6fd6'], #drwSlot svg line[stroke='#c0479a']", (x) => x.length)) >= 9, "рёбра раскрашены по направлениям");
+  await pg.click("#toJournal");
+  await pg.waitForFunction(() => /журнале/.test(document.getElementById("toJournal").textContent));
+  ok(JSON.parse(fs.readFileSync(JOURNAL, "utf8")).length === 1, "«В журнал» сохраняет запись в файл");
   await pg.click("#edit");
   ok(!!(await pg.$("#pad")), "«Дорисовать» возвращает лист");
   await pg.keyboard.press("Meta+z");
@@ -78,6 +89,22 @@ try {
   await pg.waitForFunction(() => /ошиб/.test(document.getElementById("status").textContent), null, { timeout: 300000 });
   const st2 = await pg.textContent("#status");
   ok(/^ошибок: \d/.test(st2), `сдвинутый угол — ошибка найдена (${st2})`);
+  const score2 = +(await pg.textContent("#scoreNum"));
+  ok(score2 <= 74, `балл куба с ошибкой ${score2} — «${await pg.textContent("#scoreGrade")}»`);
+  await pg.click("#toJournal");
+  await pg.waitForFunction(() => /журнале/.test(document.getElementById("toJournal").textContent));
+  await pg.click("#journalBtn");
+  await pg.waitForSelector("#jBody .entry");
+  ok((await pg.$$("#jBody .entry")).length === 2 && /средний балл/.test(await pg.textContent("#jBody")), "журнал: 2 записи и статистика");
+  ok(/нужно ещё 8 записей/.test(await pg.textContent("#jBody .goal")), "журнал: цель «8 из 10 на 90+»");
+  const del = await pg.$("#jBody [data-del]");
+  await del.click();
+  ok((await pg.$$("#jBody .entry")).length === 2, "удаление — только со второго нажатия");
+  await del.click();
+  await pg.waitForFunction(() => document.querySelectorAll("#jBody .entry").length === 1);
+  ok(JSON.parse(fs.readFileSync(JOURNAL, "utf8")).length === 1, "запись удалена из файла");
+  await pg.click("#jBody [data-open]");
+  ok(!!(await pg.$("#pad")) && (await strokes()) === 12, "«На лист» возвращает рисунок из журнала");
   await pg.click("#quit");
   await pg.waitForTimeout(1500);
   ok((await pg.$eval("#off", (e) => !e.hidden)) && srv.exitCode !== null, "«Выключить» выключает приложение");
