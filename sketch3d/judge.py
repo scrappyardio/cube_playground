@@ -15,8 +15,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from sketch3d import core  # noqa: E402
-from sketch3d.core import OVERSHOOT, DropFit, _angle, _wmed, bad_lines, project, seg_dist  # noqa: E402
+from sketch3d.core import OVERSHOOT, DropFit, _angle, _wmed, project, seg_dist  # noqa: E402
 
 EDGE_F = ["r", "ang", "rmax", "angmax", "slen", "cover", "nstr", "elen", "vis", "loo_ratio", "loo_str", "loo_ang"]
 VERT_F = ["deg", "closure", "vgap", "loo_ratio", "loo_str", "loo_ang"]
@@ -157,7 +156,7 @@ def gen(out, n, seed):
     """Коробки и кубы без ошибки / с углом / с ребром — поровну; аккуратные (synth.make)."""
     import cv2
 
-    from sketch3d import synth
+    from sketch3d.bench import synth
 
     os.makedirs(out, exist_ok=True)
     rng = np.random.default_rng(seed)
@@ -256,7 +255,7 @@ def decide(clf, r, tr=None):
 def evaluate(model, sets):
     import pickle
 
-    from sketch3d.evaluate import judge
+    from sketch3d.bench.evaluate import judge
 
     clf = pickle.load(open(model, "rb"))
     for d, m in sets:

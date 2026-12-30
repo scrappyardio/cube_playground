@@ -24,7 +24,7 @@ from concurrent.futures import ProcessPoolExecutor
 import cv2
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 XY = re.compile(r"'x': ([-+0-9.eE]+), 'y': ([-+0-9.eE]+)")
 LABELS = (7, 8)  # построения, линии к точкам схода

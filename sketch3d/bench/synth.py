@@ -1,6 +1,6 @@
 """Рисунки многогранников «от руки» с известными ошибками и полной разметкой.
 
-    python -m sketch3d.synth <папка> [n] [--seed S]
+    python -m sketch3d.bench.synth <папка> [n] [--seed S]
 
 Для каждого рисунка — PNG и JSON: форма (вершины, грани, рёбра, срезы), камера, где на картинке
 нарисованы вершины, какие рёбра видны и какие ошибки внесены (вершины, рёбра, величина).
@@ -21,8 +21,8 @@ import sys
 import cv2
 import numpy as np
 
-from .camera import Camera, face_visible, look_at, random_rotation, yaw
-from .geometry import Poly, build, random_shape
+from sketch3d.camera import Camera, face_visible, look_at, random_rotation, yaw
+from sketch3d.geometry import Poly, build, random_shape
 
 W, H = 1000, 760
 KINDS = ["cube", "box", "cut_corner", "cut_edge", "wedge", "cut_two"]

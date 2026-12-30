@@ -53,21 +53,21 @@ process.exit(bad.length ? 1 : 0);
 }
 // Эталон Python свой на каждом компьютере (подгонка чуть зависит от библиотек): первый запуск на чистом коде записывает его.
 function python() {
-  const py = root + "proto/.venv/bin/python", mine = root + "sketch3d/out/check-baseline.json", set = "sketch3d/data/check";
-  if (!fs.existsSync(py)) { console.log("Нет proto/.venv: один раз запусти sketch3d/start.sh, он поставит библиотеки."); process.exit(1); }
+  const py = root + "sketch3d/.venv/bin/python", mine = root + "sketch3d/out/check-baseline.json", set = "sketch3d/data/check";
+  if (!fs.existsSync(py)) { console.log("Нет sketch3d/.venv: один раз запусти sketch3d/start.sh, он поставит библиотеки."); process.exit(1); }
   const run = (...a) => {
     const r = spawnSync(py, ["-W", "ignore", ...a], { cwd: root, encoding: "utf8", maxBuffer: 1e8 });
     if (r.status !== 0) { bad.push(`python ${a.join(" ")} упал: ${(r.stderr || "").trim().split("\n").slice(-5).join(" | ")}`); finish(); }
     return r.stdout;
   };
   run("-m", "compileall", "-q", "sketch3d");
-  if (!fs.existsSync(root + set + "/index.json")) run("-m", "sketch3d.synth", set, "24", "--seed", "7");
+  if (!fs.existsSync(root + set + "/index.json")) run("-m", "sketch3d.bench.synth", set, "24", "--seed", "7");
   console.log("Проверяю 24 рисунка, это несколько минут…");
-  const m = run("-m", "sketch3d.evaluate", set).match(/ложные тревоги (\d+)\/\d+, найдено ошибок (\d+)\/(\d+)/);
+  const m = run("-m", "sketch3d.bench.evaluate", set).match(/ложные тревоги (\d+)\/\d+, найдено ошибок (\d+)\/(\d+)/);
   if (!m) { bad.push("не прочитал итог evaluate"); finish(); }
   const now = { "ложные тревоги": +m[1], "не найдено ошибок": m[3] - m[2] };
   if (!fs.existsSync(mine)) {
-    const dirty = spawnSync("git", ["diff", "--quiet", "HEAD", "--", "sketch3d", "proto"], { cwd: root }).status !== 0;
+    const dirty = spawnSync("git", ["diff", "--quiet", "HEAD", "--", "sketch3d"], { cwd: root }).status !== 0;
     if (dirty) { bad.push("эталона ещё нет, а код уже изменён: запиши эталон на чистой версии"); finish(); }
     fs.mkdirSync(root + "sketch3d/out", { recursive: true });
     fs.writeFileSync(mine, JSON.stringify(now));

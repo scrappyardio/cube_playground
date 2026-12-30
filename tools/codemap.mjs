@@ -33,7 +33,8 @@ for (const f of ["worker", "app", "vectorize", "scene", "whole"]) {
 }
 // Python: описание берётся из строки документации или комментария над функцией
 let py = "# Карта кода sketch3d (Python)\n\nСоздаётся командой `node tools/codemap.mjs`, руками не править.\n";
-for (const f of fs.readdirSync(root + "sketch3d").filter((x) => x.endsWith(".py") && x !== "__init__.py").sort()) {
+const pyFiles = (d) => fs.readdirSync(root + d).filter((x) => x.endsWith(".py") && x !== "__init__.py").sort().map((x) => d.slice("sketch3d".length + 1) + (d === "sketch3d" ? "" : "/") + x);
+for (const f of [...pyFiles("sketch3d"), ...pyFiles("sketch3d/bench")]) {
   const L = fs.readFileSync(`${root}sketch3d/${f}`, "utf8").split("\n");
   const doc = (i) => ((L[i] || "").match(/^\s*[rf]?\"\"\"(.*?)(\"\"\")?$/) || [])[1];
   py += `\n## sketch3d/${f} — ${L.length} строк\n${doc(0) || ""}\n`;

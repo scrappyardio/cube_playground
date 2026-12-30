@@ -23,8 +23,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sketch3d import core  # noqa: E402
 from sketch3d.core import EDGE_T, MAX_EDGES, Fit, Spec, sample_dt, seg_dist  # noqa: E402
 
-OCC = os.environ.get("SK_OCC", "1") == "1"  # учитывать, что одна коробка закрывает рёбра другой
-
 _SIGNS = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)], float)
 _EDGES = [(i, j) for i in range(8) for j in range(i + 1, 8) if np.sum(_SIGNS[i] != _SIGNS[j]) == 1]
 
@@ -122,7 +120,7 @@ class MultiFit:
                 out.append(None)
                 continue
             vis = bx["vis"].copy()
-            if OCC and self.K > 1:
+            if self.K > 1:
                 Q = bx["A3"][:, None, :] + (bx["B3"] - bx["A3"])[:, None, :] * EDGE_T[None, :, None]
                 occ = occluded(Q.reshape(-1, 3), bxs, k).reshape(len(vis), -1)
                 vis &= occ.mean(1) < 0.5
@@ -142,7 +140,7 @@ class MultiFit:
             ne = min(len(A), MAX_EDGES)
             Q = A[:ne, None, :] + (Bv[:ne] - A[:ne])[:, None, :] * EDGE_T[None, :, None]
             w = np.repeat(vis[:ne, None], len(EDGE_T), 1).astype(float)
-            if OCC and self.K > 1:
+            if self.K > 1:
                 Q3 = bx["A3"][:ne, None, :] + (bx["B3"] - bx["A3"])[:ne, None, :] * EDGE_T[None, :, None]
                 w *= ~occluded(Q3.reshape(-1, 3), bxs, k).reshape(ne, -1)
             v = np.minimum(sample_dt(self.D.dt, Q.reshape(-1, 2)) / self.s, self.cap).reshape(ne, -1) * w
@@ -314,12 +312,6 @@ def grow(D, x, verbose=False):
     while K < MAX_BOXES:
         prs = M.project(x)
         rest = unexplained(D, prs)
-        if GROW_BAD:
-            # и линии, которые найденные коробки отмечают неверными: маленькая коробка у края большой лежит
-            # почти на её рёбрах — её линии не «необъяснённые», а «неверные»
-            AA = np.vstack([pr[0] for pr in prs if pr is not None])
-            BB = np.vstack([pr[1] for pr in prs if pr is not None])
-            rest = sorted(set(rest) | {b["line"] for b in core.bad_lines(D, AA, BB)})
         rl = sum(D.lines[k]["len"] for k in rest)
         tl = sum(l["len"] for l in D.lines) or 1.0
         if verbose:
@@ -348,9 +340,7 @@ def grow(D, x, verbose=False):
     return K, x, cost, M
 
 
-SPLIT = os.environ.get("SK_SPLIT", "1") == "1"
-GROW_BAD = os.environ.get("SK_GROWBAD", "0") == "1"
-SPLIT_K = [int(v) for v in os.environ.get("SK_SPLITK", "2").split(",")]  # 2 и 3 части — то же качество, но дольше
+SPLIT_K = 2  # частей рисунка (3 — то же качество, но дольше)
 
 
 def split_poses(D):
@@ -363,24 +353,24 @@ def split_poses(D):
     w = np.array([l["len"] for l in D.lines])
     out = []
     rng = np.random.default_rng(0)
-    for k in SPLIT_K:
-        if len(M) < 4 * k:
+    k = SPLIT_K
+    if len(M) < 4 * k:
+        return out
+    C = M[rng.choice(len(M), k, replace=False, p=w / w.sum())]
+    for _ in range(20):
+        lab = np.argmin(((M[:, None] - C[None]) ** 2).sum(2), 1)
+        C = np.array([np.average(M[lab == j], axis=0, weights=w[lab == j]) if (lab == j).any() else C[j] for j in range(k)])
+    for j in range(k):
+        sub = [l for l, q in zip(D.lines, lab) if q == j]
+        if len(sub) < 5:
             continue
-        C = M[rng.choice(len(M), k, replace=False, p=w / w.sum())]
-        for _ in range(20):
-            lab = np.argmin(((M[:, None] - C[None]) ** 2).sum(2), 1)
-            C = np.array([np.average(M[lab == j], axis=0, weights=w[lab == j]) if (lab == j).any() else C[j] for j in range(k)])
-        for j in range(k):
-            sub = [l for l, q in zip(D.lines, lab) if q == j]
-            if len(sub) < 5:
-                continue
-            Dj = replace(D, lines=sub)
-            ini = core.starts(Dj)
-            if not ini:
-                continue
-            fs = core.fit_spec(Dj, Spec(False), ini, keep=1)
-            if fs is not None:
-                out.append(fs[0])
+        Dj = replace(D, lines=sub)
+        ini = core.starts(Dj)
+        if not ini:
+            continue
+        fs = core.fit_spec(Dj, Spec(False), ini, keep=1)
+        if fs is not None:
+            out.append(fs[0])
     return out
 
 

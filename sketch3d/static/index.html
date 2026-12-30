@@ -11,6 +11,9 @@
   header { display:flex; align-items:baseline; gap:12px; padding:14px 20px 6px }
   header h1 { font-size:18px; margin:0 }
   header span { color:var(--muted) }
+  header .quit { margin-left:auto; color:var(--muted); border:1px solid var(--line) }
+  .off { position:fixed; inset:0; background:rgba(238,240,243,.92); display:flex; align-items:center; justify-content:center; z-index:9; text-align:center; font-size:16px }
+  .off[hidden] { display:none }
   .bar { display:flex; flex-wrap:wrap; gap:8px; padding:6px 20px 10px; align-items:center }
   .grp { display:flex; gap:4px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:4px }
   button, label.btn { font:inherit; border:0; background:transparent; padding:6px 10px; border-radius:7px; cursor:pointer; color:var(--ink) }
@@ -46,17 +49,25 @@
   .legend i { display:inline-block; width:22px; height:0; border-top:3px solid; margin-top:9px }
   .spin { display:inline-block; width:12px; height:12px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:r 0.8s linear infinite; vertical-align:-2px }
   @keyframes r { to { transform:rotate(360deg) } }
-  @media (max-width: 1100px) { main { grid-template-columns: 1fr } }
+  .pad { position:relative; width:100% }
+  .pad canvas { display:block; width:100%; height:auto; background:#fff; border-radius:8px; touch-action:none; cursor:crosshair }
+  .pad .hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none }
+  .penbar { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; align-items:center }
+  .penbar[hidden] { display:none }
+  main.nodraw-ref { grid-template-columns: minmax(0,2.6fr) 360px }
+  main.nodraw-ref #refCard { display:none }
+  @media (max-width: 1100px) { main, main.nodraw-ref { grid-template-columns: 1fr } }
 </style>
 </head>
 <body>
-<header><h1>Проверка перспективы</h1><span>предмет восстанавливается по рисунку; считается на этом компьютере</span></header>
+<header><h1>Проверка перспективы</h1><span>предмет восстанавливается по рисунку; считается на этом компьютере</span><button id="quit" class="quit" title="Выключить приложение. Открыть снова — ярлыком «Проверка перспективы»">Выключить</button></header>
 <div class="bar">
   <div class="grp" role="group" aria-label="Куда вставить">
     <button id="slotRef" aria-pressed="false" title="Следующая картинка (⌘V) станет референсом">1. Референс</button>
     <button id="slotDrw" aria-pressed="true" title="Следующая картинка (⌘V) станет твоим рисунком">2. Мой рисунок</button>
   </div>
   <div class="grp">
+    <button id="drawMode" aria-pressed="false" title="Рисовать куб прямо здесь, мышью или пером — без референса и без Photoshop">Рисовать здесь</button>
     <button id="paste" title="Вставить картинку из буфера в выбранное место (⌘V)">Вставить</button>
     <label class="btn" title="Картинка с диска">Файл…<input id="file" type="file" accept="image/*" hidden></label>
     <label class="btn" title="Выгрузка из Cinema 4D (…_view.json): сравнить рисунок с настоящим предметом">JSON из Cinema 4D…<input id="json" type="file" accept=".json,application/json" hidden></label>
@@ -83,15 +94,26 @@
   </div>
   <span id="status"></span>
 </div>
-<main>
-  <section class="card">
+<div class="off" id="off" hidden><div><h2>Приложение выключено</h2><p>Открой его снова ярлыком «Проверка перспективы». Рисунок на листе сохранится.</p></div></div>
+<main id="main">
+  <section class="card" id="refCard">
     <h2>Референс</h2>
     <div class="slot" id="refSlot"><div class="hint">Скопируй референс и нажми ⌘V, или перетащи файл сюда. Можно пропустить.</div></div>
     <p class="small" id="viewInfo">Выгрузка из Cinema 4D не приложена.</p>
   </section>
   <section class="card">
     <h2>Мой рисунок</h2>
-    <div class="slot sel" id="drwSlot"><div class="hint">Скопируй свой рисунок и нажми ⌘V, или перетащи файл сюда.</div></div>
+    <div class="slot sel" id="drwSlot"><div class="hint">Скопируй свой рисунок и нажми ⌘V, или перетащи файл сюда. Или нажми «Рисовать здесь».</div></div>
+    <div class="penbar" id="penBar" hidden>
+      <div class="grp" role="group" aria-label="Перо">
+        <button data-pen="solid" title="Видимые рёбра">Линия</button>
+        <button data-pen="dash" title="Невидимые рёбра — пунктиром (можно и не рисовать)">Пунктир</button>
+      </div>
+      <button id="undo" title="Убрать последний штрих (⌘Z)">Отменить</button>
+      <button id="wipe" title="Стереть весь рисунок">Стереть всё</button>
+      <button id="edit" title="Вернуться к рисунку и дорисовать">Дорисовать</button>
+      <button id="check" class="go" title="Разобрать рисунок (Enter)">Разобрать</button>
+    </div>
     <div class="chips">
       <button class="chip" data-l="model" aria-pressed="true">Предмет</button>
       <button class="chip" data-l="fix" aria-pressed="true">Как надо</button>
@@ -115,9 +137,11 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false };
+  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false, mode: "image", strokes: [], pen: "solid", editing: false };
   try { const c = JSON.parse(localStorage.getItem("sketch3d.ui") || "{}"); S.intent = ["auto", "cube", "box", "cut", "boxes", "vps"].includes(c.intent) ? c.intent : c.cube ? "cube" : "auto"; S.strict = ["auto", "clean", "sketch", "rough"].includes(c.strict) ? c.strict : "auto"; Object.assign(S.layers, c.layers || {}); } catch {}
   const save = () => { try { localStorage.setItem("sketch3d.ui", JSON.stringify({ intent: S.intent, strict: S.strict, layers: S.layers })); } catch {} };
+  try { S.strokes = JSON.parse(localStorage.getItem("sketch3d.strokes") || "[]"); } catch {}
+  const saveStrokes = () => { try { localStorage.setItem("sketch3d.strokes", JSON.stringify(S.strokes)); } catch {} };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   function ui() {
     $("slotRef").setAttribute("aria-pressed", S.slot === "ref");
@@ -126,7 +150,15 @@
     $("drwSlot").classList.toggle("sel", S.slot === "drw");
     document.querySelectorAll("[data-intent]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.intent === S.intent));
     document.querySelectorAll("[data-strict]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.strict === S.strict));
-    $("again").disabled = !S.drw || S.busy;
+    const drawing = S.mode === "draw";
+    $("drawMode").setAttribute("aria-pressed", drawing);
+    $("penBar").hidden = !drawing;
+    $("main").classList.toggle("nodraw-ref", drawing && !S.ref);
+    document.querySelectorAll("[data-pen]").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.pen === S.pen); b.disabled = !S.editing; });
+    $("undo").disabled = $("wipe").disabled = !S.editing || !S.strokes.length || S.busy;
+    $("edit").hidden = S.editing;
+    $("check").disabled = !S.strokes.length || S.busy;
+    $("again").disabled = !(S.drw || (drawing && S.strokes.length)) || S.busy;
     $("pick").disabled = !S.res || S.busy;
     $("pick").setAttribute("aria-pressed", S.picking);
     $("byAnchor").disabled = !S.anchors.length || S.busy;
@@ -141,6 +173,7 @@
       $("refSlot").innerHTML = `<div class="stage"><img src="${url}" alt="Референс"></div>`;
       S.slot = "drw";
     } else {
+      S.mode = "image"; S.editing = false;
       S.res = null; S.sel = null; S.anchors = []; S.picking = false;
       draw();
       analyze();
@@ -151,7 +184,7 @@
     if (!f) return;
     if (f.type === "application/json" || f.name.endsWith(".json")) {
       const r = new FileReader();
-      r.onload = () => { try { S.view = JSON.parse(r.result); $("viewInfo").textContent = `Выгрузка: ${f.name} — ${S.view.objects.length} ${S.view.objects.length === 1 ? "предмет" : "предмета"}, камера «${S.view.camera.name}».`; if (S.drw) analyze(); } catch (e) { $("viewInfo").textContent = "Не удалось прочитать JSON: " + e; } };
+      r.onload = () => { try { S.view = JSON.parse(r.result); $("viewInfo").textContent = `Выгрузка: ${f.name} — ${S.view.objects.length} ${S.view.objects.length === 1 ? "предмет" : "предмета"}, камера «${S.view.camera.name}».`; if (canCheck()) analyze(); } catch (e) { $("viewInfo").textContent = "Не удалось прочитать JSON: " + e; } };
       r.readAsText(f);
       return;
     }
@@ -165,12 +198,18 @@
     return new Promise((res) => { const im = new Image(); im.onload = () => { const c = document.createElement("canvas"); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext("2d").drawImage(im, 0, 0); res(c.toDataURL("image/png")); }; im.src = url; });
   }
   async function analyze() {
+    if (S.mode === "draw") {
+      if (!S.strokes.length) return;
+      S.drw = exportPad(); S.editing = false;
+      S.res = null; S.sel = null; S.picking = false;
+      draw();
+    }
     if (!S.drw) return;
     S.busy = true; ui(); status("Восстанавливаю предмет…", true);
     $("issues").innerHTML = '<li data-sev="0"><h3>Разбираю…</h3><p>Ищу три направления рёбер, подгоняю предмет и камеру, пробую срезы.</p></li>';
     try {
       const png = await toPNG(S.drw);
-      const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, anchors: S.useAnchors ? S.anchors : [], intent: S.intent, strict: S.strict || "auto", view: S.view }) });
+      const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, anchors: S.useAnchors ? S.anchors : [], intent: S.intent, strict: S.strict || "auto", view: S.view, source: S.mode === "draw" ? "pad" : "paste" }) });
       const j = await rsp.json();
       if (j.error) throw new Error(j.error);
       // сразу — «как надо» целиком (если есть что исправлять)
@@ -179,7 +218,7 @@
       const n2 = j.issues.filter((i) => i.sev >= 2).length,
         n1 = j.issues.filter((i) => i.sev === 1).length;
       status(`${n2 ? "ошибок: " + n2 : "ошибок нет"}${n1 ? " · заметок: " + n1 : ""} · ${j.sec} с`);
-    } catch (e) { status("Ошибка разбора: " + e.message); S.res = null; }
+    } catch (e) { e instanceof TypeError ? gone() : status("Ошибка разбора: " + e.message); S.res = null; }
     S.busy = false; ui(); draw(); list();
   }
   function list() {
@@ -205,6 +244,7 @@
   });
   function draw() {
     const slot = $("drwSlot");
+    if (S.mode === "draw" && S.editing) return showPad();
     if (!S.drw) return;
     const r = S.res && S.res.result;
     const W = r ? r.image[0] : 1000, H = r ? r.image[1] : 800;
@@ -258,13 +298,92 @@
     const defs = `<defs><marker id="arR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d23c3c"/></marker><marker id="arB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2b6fd6"/></marker></defs>`;
     slot.innerHTML = `<div class="stage"><img src="${S.drw}" alt="Мой рисунок" style="opacity:${r ? 0.55 : 1}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${defs}${svg}</svg></div>`;
   }
+  // рисование прямо на странице: штрихи в координатах листа PAD, пунктир — невидимые рёбра
+  const PAD = { w: 1200, h: 900, lw: 3 };
+  function paint(ctx, list) {
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, PAD.w, PAD.h);
+    ctx.strokeStyle = "#111"; ctx.lineWidth = PAD.lw; ctx.lineCap = "round"; ctx.lineJoin = "round";
+    for (const st of list) {
+      ctx.setLineDash(st.dash ? [14, 11] : []);
+      ctx.beginPath();
+      st.pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      if (st.pts.length === 1) ctx.lineTo(st.pts[0][0] + 0.1, st.pts[0][1]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  // дрожь мыши и пера: штрих — через каждые 3 px, каждая точка — среднее соседних в пределах ±9 px (углы почти
+  // не скругляются, а волна руки уходит; иначе распознавание дробит линию на куски и считает рисунок грубым)
+  function smooth(pts) {
+    if (pts.length < 3) return pts;
+    const q = [pts[0]];
+    for (const p of pts.slice(1)) {
+      let [x0, y0] = q[q.length - 1];
+      const d = Math.hypot(p[0] - x0, p[1] - y0);
+      for (let t = 3; t <= d; t += 3) q.push([x0 + ((p[0] - x0) * t) / d, y0 + ((p[1] - y0) * t) / d]);
+    }
+    q.push(pts[pts.length - 1]);
+    const k = 3;
+    return q.map((p, i) => {
+      if (i === 0 || i === q.length - 1) return p;
+      const lo = Math.max(0, i - k), hi = Math.min(q.length - 1, i + k);
+      let sx = 0, sy = 0;
+      for (let j = lo; j <= hi; j++) (sx += q[j][0]), (sy += q[j][1]);
+      return [sx / (hi - lo + 1), sy / (hi - lo + 1)];
+    });
+  }
+  function exportPad() {
+    const c = document.createElement("canvas");
+    c.width = PAD.w; c.height = PAD.h;
+    paint(c.getContext("2d"), S.strokes.map((st) => ({ ...st, pts: smooth(st.pts) })));
+    return c.toDataURL("image/png");
+  }
+  function showPad() {
+    const slot = $("drwSlot");
+    slot.innerHTML = `<div class="pad"><canvas id="pad" width="${PAD.w}" height="${PAD.h}" aria-label="Лист для рисования"></canvas><div class="hint" id="padHint">Рисуй куб мышью или пером: рёбра — прямыми штрихами, невидимые — пером «Пунктир» (или не рисуй их). Потом «Разобрать» или Enter.</div></div>`;
+    const cv = $("pad"), ctx = cv.getContext("2d");
+    const redraw = () => { paint(ctx, S.strokes); $("padHint").hidden = S.strokes.length > 0; };
+    const at = (e) => { const r = cv.getBoundingClientRect(); return [Math.round(((e.clientX - r.left) / r.width) * PAD.w * 10) / 10, Math.round(((e.clientY - r.top) / r.height) * PAD.h * 10) / 10]; };
+    let cur = null;
+    cv.onpointerdown = (e) => {
+      if (e.button > 0 || S.busy) return;
+      cv.setPointerCapture(e.pointerId);
+      cur = { pts: [at(e)], dash: S.pen === "dash" };
+      S.strokes.push(cur); redraw();
+    };
+    cv.onpointermove = (e) => {
+      if (!cur) return;
+      for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) cur.pts.push(at(ev));
+      redraw();
+    };
+    cv.onpointerup = cv.onpointercancel = () => { if (!cur) return; cur = null; saveStrokes(); ui(); };
+    redraw();
+  }
+  function startDrawing() {
+    S.mode = "draw"; S.editing = true; S.slot = "drw";
+    S.res = null; S.sel = null; S.anchors = []; S.picking = false;
+    $("issues").innerHTML = '<li data-sev="0"><h3>Нарисуй куб или коробку</h3><p>Разбор займёт от 10 секунд до 1–2 минут.</p></li>';
+    ui(); draw(); status("Рисуй на листе. «Разобрать» или Enter — проверить.");
+  }
+  $("drawMode").onclick = () => (S.mode === "draw" ? (S.editing ? null : startDrawing()) : startDrawing());
+  document.querySelectorAll("[data-pen]").forEach((b) => (b.onclick = () => { S.pen = b.dataset.pen; ui(); }));
+  $("undo").onclick = () => { S.strokes.pop(); saveStrokes(); ui(); draw(); };
+  $("wipe").onclick = () => { S.strokes = []; saveStrokes(); ui(); draw(); };
+  $("edit").onclick = () => startDrawing();
+  $("check").onclick = () => { S.useAnchors = false; analyze(); };
+  window.addEventListener("keydown", (e) => {
+    if (S.mode !== "draw" || !S.editing || S.busy || e.target.closest("input")) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); $("undo").click(); }
+    else if (e.key === "Enter" && S.strokes.length) { e.preventDefault(); $("check").click(); }
+  });
   // управление
   $("slotRef").onclick = () => { S.slot = "ref"; ui(); status("Следующая картинка (⌘V) станет референсом."); };
   $("slotDrw").onclick = () => { S.slot = "drw"; ui(); status("Следующая картинка (⌘V) станет твоим рисунком."); };
   $("refSlot").onclick = () => { S.slot = "ref"; ui(); };
   $("drwSlot").onclick = (e) => { if (!S.drw) { S.slot = "drw"; ui(); } };
-  document.querySelectorAll("[data-intent]").forEach((b) => (b.onclick = () => { S.intent = b.dataset.intent; save(); ui(); if (S.drw) analyze(); }));
-  document.querySelectorAll("[data-strict]").forEach((b) => (b.onclick = () => { S.strict = b.dataset.strict; save(); ui(); if (S.drw) analyze(); }));
+  const canCheck = () => (S.mode === "draw" ? S.strokes.length > 0 : !!S.drw);
+  document.querySelectorAll("[data-intent]").forEach((b) => (b.onclick = () => { S.intent = b.dataset.intent; save(); ui(); if (canCheck()) analyze(); }));
+  document.querySelectorAll("[data-strict]").forEach((b) => (b.onclick = () => { S.strict = b.dataset.strict; save(); ui(); if (canCheck()) analyze(); }));
   $("again").onclick = () => { S.useAnchors = false; analyze(); };
   // опорные рёбра: щелчок по рисунку — ближайшая найденная линия (любого предмета листа)
   $("pick").onclick = () => { S.picking = !S.picking; ui(); draw(); status(S.picking ? "Щёлкай по линиям, в которых уверен (ещё раз — убрать). Потом «Проверить по опоре»." : ""); };
@@ -303,7 +422,14 @@
     if (f) { e.preventDefault(); readFile(f.getAsFile()); }
   });
   ["dragover", "drop"].forEach((ev) => window.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop") { const slot = e.target.closest("#refSlot") ? "ref" : e.target.closest("#drwSlot") ? "drw" : S.slot; S.slot = slot; [...e.dataTransfer.files].forEach(readFile); } }));
-  ui(); status("Вставь рисунок (⌘V). Референс — по желанию.");
+  // приложение, запущенное ярлыком, выключается само, когда страницы давно нет: даём знать, что она открыта
+  function gone() { $("off").hidden = false; status("Приложение выключено."); }
+  const ping = () => fetch("/ping", { cache: "no-store" }).then(() => ($("off").hidden = true)).catch(gone);
+  setInterval(ping, 20000);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && ping());
+  window.addEventListener("focus", ping);
+  $("quit").onclick = () => fetch("/quit", { method: "POST" }).finally(gone);
+  ui(); status("Вставь рисунок (⌘V) или нажми «Рисовать здесь». Референс — по желанию.");
 })();
 </script>
 </body>

@@ -1,6 +1,6 @@
 """Оценка ядра на синтетике с известными ошибками.
 
-    python -m sketch3d.evaluate <папка синтетики> [--kinds cube,box] [--n 60]
+    python -m sketch3d.bench.evaluate <папка синтетики> [--kinds cube,box] [--n 60]
 
 Что считается:
 - без ошибки: ложная тревога, если ядро отметило хоть одну линию (или, у задуманного куба, «не куб»);
@@ -20,7 +20,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from sketch3d.core import analyze  # noqa: E402
 
 CUBE_RATIO = 1.3
@@ -71,7 +71,7 @@ def one(args):
     save = os.environ.get("SK_SAVE")
     if save:
         os.makedirs(save, exist_ok=True)
-        keep = {k: r[k] for k in ("A", "B", "visible", "drawn", "size", "P", "kind", "not_cube", "dims", "bad", "loo", "graph", "v2", "cands") if k in r}
+        keep = {k: r[k] for k in ("A", "B", "visible", "drawn", "size", "P", "kind", "not_cube", "dims", "bad", "loo", "cands") if k in r}
         json.dump(keep, open(os.path.join(save, t["file"] + ".json"), "w"))
     return o
 

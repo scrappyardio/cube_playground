@@ -13,6 +13,7 @@
     "refs": "node bench/refs.mjs 100",
     "test": "node build.mjs && node bench/fuzz.mjs 60 && node bench/run.mjs 15 && node bench/face.mjs 10 && node bench/refs.mjs 20 && node bench/vectorize.mjs 2 && node bench/whole.mjs 8 && node tests/e2e.mjs",
     "vec": "node bench/vectorize.mjs 5",
-    "whole": "node bench/whole.mjs 20"
+    "whole": "node bench/whole.mjs 20",
+    "app-test": "node tests/app_draw.mjs"
   }
 }
