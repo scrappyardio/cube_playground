@@ -22,6 +22,6 @@ export function loadSynth() {
   const code = fs.readFileSync(root + "src/app.js", "utf8");
   const cut = code.indexOf("  var F = { w: 1600, h: 1e3 }");
   const lib = code.slice(code.indexOf("(() => {") + 8, cut);
-  const fn = new Function(lib + "\nreturn { re, H, ce, Ne, _e, K, ct, nn };");
+  const fn = new Function(lib + "\nreturn { re, H, ce, Ne, _e, K, ct };");
   return fn();
 }
