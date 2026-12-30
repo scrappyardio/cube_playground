@@ -15,7 +15,7 @@ function reverseProject(B) {
 // Один угол, у которого видны 2 ребра (силуэт), или видимый внутренний угол.
 function pickCorner(B, edges, rng, kind) {
   const deg = (v) => edges.filter((e) => e.visible && (e.a === v || e.b === v)).length;
-  const cand = [...Array(8).keys()].filter((v) => (kind === "inner" ? deg(v) === 3 : deg(v) === 2));
+  const cand = [...Array(8).keys()].filter((v) => (kind === "inner" ? deg(v) === 3 : kind === "hidden" ? deg(v) === 0 : deg(v) === 2));
   return cand[Math.floor(rng() * cand.length)];
 }
 
@@ -46,6 +46,12 @@ export const SCENARIOS = {
   ok_cornerview: { target: "cube", bad: false, hidden: "solid", cornerView: true },
   ok_cornerview_hand: { target: "cube", bad: false, hidden: "solid", cornerView: true, style: "sloppy" },
   bad_cornerview: { target: "cube", bad: true, hidden: "solid", cornerView: true, corner: "outer", shift: 0.09 },
+  // невидимый (задний) угол нарисован не там: три невидимых ребра сходятся в чужой точке
+  bad_hidden_solid: { target: "cube", bad: true, hidden: "solid", corner: "hidden", shift: 0.12 },
+  bad_hidden_dashed: { target: "cube", bad: true, hidden: "dashed", corner: "hidden", shift: 0.12 },
+  // невидимые рёбра нарисованы от заднего угла только наполовину (не доходят до видимых углов)
+  ok_hidden_half: { target: "cube", bad: false, hiddenHalf: true },
+  bad_hidden_half: { target: "cube", bad: true, hiddenHalf: true, corner: "hidden", shift: 0.12 },
 };
 
 export function makeCase(name, seed) {
@@ -85,5 +91,19 @@ export function makeCase(name, seed) {
     truth.corner = v;
   }
   const d = S._e(P, edges, rng, { hidden: sc.hidden || "omit", ...STYLES[sc.style || "normal"] });
-  return { strokes: toStrokes(d), opt: { target: sc.target, page: PAGE }, truth };
+  const strokes = toStrokes(d);
+  if (sc.hiddenHalf) {
+    // три невидимых ребра от заднего угла, каждое на 40–60% длины, слегка неровно
+    const deg = (v) => edges.filter((e) => e.visible && (e.a === v || e.b === v)).length,
+      far = [...Array(8).keys()].find((v) => deg(v) === 0);
+    if (far === undefined) return null;
+    for (const e of edges.filter((e) => e.a === far || e.b === far)) {
+      const o = e.a === far ? e.b : e.a,
+        t = 0.4 + 0.2 * rng(),
+        a = P[far],
+        b = [a[0] + (P[o][0] - a[0]) * t, a[1] + (P[o][1] - a[1]) * t];
+      strokes.push({ pts: [...Array(12).keys()].map((k) => [a[0] + ((b[0] - a[0]) * k) / 11 + (rng() - 0.5) * 1.2, a[1] + ((b[1] - a[1]) * k) / 11 + (rng() - 0.5) * 1.2]), hidden: !1 });
+    }
+  }
+  return { strokes, opt: { target: sc.target, page: PAGE }, truth };
 }

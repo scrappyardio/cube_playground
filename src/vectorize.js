@@ -743,7 +743,15 @@ var Vectorize = (() => {
     for (let x = 0; x < W; x++) (mk[x] = 0), (mk[(H - 1) * W + x] = 0);
     for (let y = 0; y < H; y++) (mk[y * W] = 0), (mk[y * W + W - 1] = 0);
     const dt = distance(mk, W, H);
+    // маска туши до утончения (для поиска эллипсов на рисунке целиком): сетка W×H, клетка — f пикселей
+    const ink = opt.ink ? { W, H, f, data: mk.slice() } : null;
     thin(mk, W, H);
+    // скелет целиком (для поиска эллипсов на рисунке целиком): точки в координатах картинки
+    let skel = null;
+    if (opt.skeleton) {
+      skel = [];
+      for (let p = 0; p < W * H; p++) if (mk[p]) skel.push([((p % W) + 0.5) * f, (((p / W) | 0) + 0.5) * f]);
+    }
     // толщина линии — удвоенное расстояние от скелета до края (медиана по скелету)
     const rad = [];
     for (let p = 0; p < W * H; p++) if (mk[p]) rad.push(dt[p]);
@@ -759,7 +767,7 @@ var Vectorize = (() => {
     }
     const minLen = Math.max(2.5, 0.8 * sw); // штрих пунктира короче своей ширины на скелете
     edges = edges.filter((e) => plen(e.pts) >= minLen || (e.a >= 0 && deg.get(e.a) >= 3) || (e.b >= 0 && deg.get(e.b) >= 3));
-    if (edges.length > 700) return { error: "busy", strokes: [] };
+    if (edges.length > (opt.maxEdges || 700)) return { error: "busy", strokes: [] };
     let strokes = [];
     for (const e of edges) {
       // конец «ножки» буквы T уже лежит на пересекаемой линии — его не трогаем
@@ -783,7 +791,8 @@ var Vectorize = (() => {
     // давали «проверка неполная». Убираем их и короткие кусочки, которые держатся только за них.
     // Если после этого рисунка почти не остаётся (куб обрезан впритык), ничего не убираем.
     let cut = 0;
-    {
+    // для рисунка целиком (opt.keepEdge) линии за краем кадра — обычное дело: улица, комната
+    if (!opt.keepEdge) {
       const IW = W * f,
         IH = H * f,
         band = Math.max(4, 1.5 * sw * f),
@@ -808,7 +817,7 @@ var Vectorize = (() => {
     }
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     for (const s of strokes) for (const p of s) (x0 = Math.min(x0, p[0])), (y0 = Math.min(y0, p[1])), (x1 = Math.max(x1, p[0])), (y1 = Math.max(y1, p[1]));
-    return { strokes, cut, bbox: [x0, y0, x1, y1], strokeWidth: sw * f, inverted, threshold: T, scale: f };
+    return { strokes, cut, bbox: [x0, y0, x1, y1], strokeWidth: sw * f, inverted, threshold: T, scale: f, skel, ink };
   }
 
   // Размещение на листе: рисунок по центру, с полями. Возвращает штрихи в координатах листа и рамку картинки.
