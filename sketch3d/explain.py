@@ -25,7 +25,6 @@ def _seg(p, q):
     return [list(map(float, p)), list(map(float, q))]
 
 
-AXIS_RU = ("первое", "второе", "третье")
 
 
 def explain_vps(r: dict) -> list[dict]:

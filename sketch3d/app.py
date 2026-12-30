@@ -1,6 +1,6 @@
 """Локальное приложение: страница в браузере, разбор — ядро на этом компьютере.
 
-    proto/.venv/bin/python -m sketch3d.app            # откроет http://127.0.0.1:8765
+    sketch3d/.venv/bin/python -m sketch3d.app            # откроет http://127.0.0.1:8765
 
 Страница: вставить рисунок и референс (⌘V, файл или перетаскивание), приложить выгрузку из Cinema 4D
 (…_view.json) для сравнения с настоящим предметом, переключатель «Кубы». Разбор: восстановленный предмет,
@@ -39,9 +39,16 @@ def run(payload: dict) -> dict:
         intent = payload.get("intent") if payload.get("intent") in INTENTS else ("cube" if payload.get("cube") else "auto")
         cube = intent == "cube"
         strict = payload.get("strict") if payload.get("strict") in ("auto", "clean", "sketch", "rough") else "auto"
+        # нарисовано на странице: каждое ребро — один штрих, а «Авто» по штрихам считает пунктир рваной линией и
+        # принимает такой рисунок за грубый — берём «Набросок»
+        pad = payload.get("source") == "pad" and strict == "auto"
+        if pad:
+            strict = "sketch"
         anchors = [[int(a[0]), int(a[1])] for a in (payload.get("anchors") or []) if isinstance(a, (list, tuple)) and len(a) == 2][:12]
         r = analyze(path, strict=strict, intent=intent, anchors=anchors or None)
         res = {"result": r, "issues": explain_sheet(r, cube_intent=cube), "sec": None}
+        if pad:
+            res["issues"].append({"sev": 0, "kind": "strict_auto", "title": "Строгость: набросок (рисунок на странице)", "text": "Для рисунка, нарисованного здесь, «Авто» проверяет как набросок: вынос за угол и лёгкая дрожь штриха — не ошибка. Строже — кнопка «Аккуратный».", "marks": {}})
         if payload.get("view") and "A" in r:
             try:
                 res["compare"] = compare(path, payload["view"], r=r)

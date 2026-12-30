@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Запуск локального приложения: при первом запуске ставит Python-библиотеки (proto/.venv), затем открывает
-# страницу в браузере. Остановить — закрыть окно Терминала или Ctrl+C.
+# Запуск приложения: в первый раз ставит Python-библиотеки (sketch3d/.venv), затем открывает страницу в браузере.
+# Остановить — закрыть окно Терминала или Ctrl+C.
 set -e
-cd "$(dirname "$0")/.."
-if [ ! -x proto/.venv/bin/python ]; then
-  echo "Первый запуск: ставлю библиотеки (минута-две)…"
-  python3 -m venv proto/.venv
-  proto/.venv/bin/pip install -q --upgrade pip
-  proto/.venv/bin/pip install -q -r proto/requirements.txt
+cd "$(dirname "$0")"
+PY=.venv/bin/python
+if [ ! -x "$PY" ] || ! "$PY" -c "import cv2, scipy, sklearn" 2>/dev/null; then
+  echo "Ставлю библиотеки (минута-две, только в первый раз)…"
+  python3 -m venv .venv
+  "$PY" -m pip install -q --upgrade pip
+  "$PY" -m pip install -q -r requirements.txt
+  # библиотеки старой версии лежали в proto/.venv — больше не нужны
+  rm -rf ../proto/.venv
+  rmdir ../proto 2>/dev/null || true
 fi
-# библиотеки, добавленные позже первого запуска (судья — scikit-learn)
-if ! proto/.venv/bin/python -c "import sklearn" 2>/dev/null; then
-  echo "Ставлю недостающие библиотеки…"
-  proto/.venv/bin/pip install -q -r proto/requirements.txt
-fi
-exec proto/.venv/bin/python -W ignore -m sketch3d.app
+cd ..
+exec sketch3d/.venv/bin/python -W ignore -m sketch3d.app

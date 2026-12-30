@@ -1,7 +1,7 @@
 """Рисунки с вспомогательными построениями (тот же ответ): линия горизонта и лучи от рёбер к точкам схода, как
 рисуют, когда учатся перспективе. Построения светлее и тоньше рёбер; рёбра и ошибки — как в исходных рисунках.
 
-    python -m sketch3d.guides sketch3d/data/synth_test sketch3d/data/synth_guides [--seed 11]
+    python -m sketch3d.bench.guides sketch3d/data/synth_test sketch3d/data/synth_guides [--seed 11]
 """
 from __future__ import annotations
 

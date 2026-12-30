@@ -15,7 +15,6 @@
 """
 from __future__ import annotations
 
-import hashlib
 import itertools
 import os
 import sys
@@ -26,25 +25,16 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(HERE, "proto"))
-from sketchcheck.boxes import _sin_to, _vp_fit  # noqa: E402
-from sketchcheck.lines import detect_lines  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from sketch3d.lines import detect_lines, sin_to, vp_fit  # noqa: E402
 
 OVERSHOOT = float(os.environ.get("SK_OVERSHOOT", "0.06"))  # допустимый вынос линии за угол, доля размера рисунка
-ANG_MIN_OFF = float(os.environ.get("SK_ANG_OFF", "0.75"))  # …и конец ушёл хотя бы на столько допусков
-TOL_MIN = float(os.environ.get("SK_TOL_MIN", "0.02"))  # допуск «линия в стороне» не меньше этой доли рисунка…
-TOL_NOISE = float(os.environ.get("SK_TOL_NOISE", "4"))  # …и не меньше стольких медианных отклонений его линий
-ANG_BAD = float(os.environ.get("SK_ANG_BAD", "4"))  # линия повёрнута относительно ребра модели больше чем на столько — неверна (у длинных линий)
 CUBE_COST = 20.0  # во сколько раз хуже объясняет рисунок модель «куб», чем «брусок», — тогда это не куб
 NC_RATIO, NC_GAIN, NC_GAIN_STRONG = 1.25, 10.0, 60.0  # «не куб» у наброска: вытянут на 25% и брусок лучше на 10, или на 12% и лучше на 60
 CUT_GAIN = 0.7  # срез принимается, если невязка с ним не больше этой доли невязки без него
 CUT_ABS = 10.0  # и меньше хотя бы на столько (в единицах невязки): у настоящих срезов выигрыш 50–200, у неточного угла — единицы
 CUT_SUPPORT = 0.6  # и если видимые рёбра среза нарисованы хотя бы на столько (доля длины)
-N_EDGE_SAMPLES = 96  # точек вдоль видимых рёбер модели для поиска улик среза
 EDGE_T = np.linspace(0.1, 0.9, 9)  # точки на каждом видимом ребре модели (без концов: у угла тушь бывает с зазором)
-FAST = os.environ.get("SK_FAST", "1") == "1"  # быстрый расчёт вершин (строение формы — один раз)
-WIDE = os.environ.get("SK_WIDE", "1") == "1"  # широкий поиск (1–2 мин на рисунок вместо 15–20 с)
 MAX_EDGES = 24  # рёбер у формы не больше (у коробки 12, у среза угла 15, у двух срезов до 21) — постоянная длина невязки
 
 
@@ -59,25 +49,6 @@ class Drawing:
     center: np.ndarray
     shape: tuple
     raw: list = None  # все найденные линии, и короткие (для деления листа на предметы)
-
-
-CLEAN = os.environ.get("SK_CLEAN", "0") == "1"
-DASHES = os.environ.get("SK_DASHES", "1") == "1"  # сшивать пунктир в линии  # очистка наброска нейросетью перед распознаванием (cleanup.py)
-
-
-def _cleaned(path: str) -> str:
-    """Картинка, очищенная сетью, — во временный файл рядом с кэшем (одна на путь)."""
-    import tempfile
-
-    from sketch3d.cleanup import clean
-
-    sc = float(os.environ.get("SK_CLEAN_SCALE", "1"))
-    key = hashlib.md5(open(path, "rb").read()).hexdigest()
-    out = os.path.join(tempfile.gettempdir(), f"sk_clean_{key}{'' if sc == 1 else f'_s{sc:g}'}.png")
-    if not os.path.exists(out):
-        g = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
-        cv2.imwrite(out, clean(g, scale=sc))
-    return out
 
 
 def join_dashes(lines: list, size: float) -> list:
@@ -134,12 +105,11 @@ def join_dashes(lines: list, size: float) -> list:
 
 
 def load(path: str) -> Drawing:
-    det = detect_lines(_cleaned(path) if CLEAN else path)
+    det = detect_lines(path)
     ink = det["mask"]
     pts = np.array([p for l in det["lines"] for p in (l["a"], l["b"])]) if det["lines"] else np.zeros((2, 2))
     size = float(np.hypot(*np.ptp(pts, 0))) or 1.0
-    if DASHES:
-        det["lines"] = det["lines"] + join_dashes(det["lines"], size)
+    det["lines"] = det["lines"] + join_dashes(det["lines"], size)
     lines = [l for l in det["lines"] if l["len"] >= max(12.0, 0.03 * size)]
     dt = cv2.distanceTransform((1 - ink).astype(np.uint8), cv2.DIST_L2, 3)
     return Drawing(path, lines, ink, dt, size, (pts.max(0) + pts.min(0)) / 2, ink.shape, det["lines"])
@@ -557,20 +527,6 @@ def sample_dt(dt, Q):
     return dt[y0, x0] * (1 - fx) * (1 - fy) + dt[y0, x0 + 1] * fx * (1 - fy) + dt[y0 + 1, x0] * (1 - fx) * fy + dt[y0 + 1, x0 + 1] * fx * fy
 
 
-def edge_samples(A, B, vis, n=N_EDGE_SAMPLES, margin=0.1):
-    """n точек вдоль видимых рёбер, пропорционально длине (без концов: у угла тушь бывает с зазором)."""
-    idx = np.where(vis)[0]
-    if not len(idx):
-        return np.zeros((0, 2))
-    L = np.linalg.norm(B[idx] - A[idx], axis=1) * (1 - 2 * margin)
-    cs = np.r_[0, np.cumsum(L)]
-    pos = (np.arange(n) + 0.5) / n * cs[-1]
-    k = np.clip(np.searchsorted(cs, pos, side="right") - 1, 0, len(idx) - 1)
-    u = margin + (pos - cs[k]) / np.maximum(L[k], 1e-9) * (1 - 2 * margin)
-    e = idx[k]
-    return A[e] + (B[e] - A[e]) * u[:, None]
-
-
 def bounds(spec: Spec):
     """Пределы параметров: размеры не больше чем в ~4,5 раза друг от друга, доли среза — от почти нуля до целого."""
     n = spec.n
@@ -597,7 +553,7 @@ class Fit:
 
     def residuals(self, x):
         if getattr(self, "topo", None) is None:
-            self.topo = Topo(x, self.spec) if FAST else None
+            self.topo = Topo(x, self.spec)
         pr = self.topo.project(x) if self.topo is not None and self.topo.ok else project(x, self.spec)
         if pr is None:
             return np.full(self.n_res, 50.0)
@@ -620,7 +576,7 @@ class Fit:
 
     def run(self, x0, stages=((5, 6, 7, 0, 1), None), nfev=300):
         x = x0.copy()
-        self.topo = Topo(x, self.spec) if FAST else None
+        self.topo = Topo(x, self.spec)
         for free in stages:
             idx = np.arange(self.spec.n) if free is None else np.array(free)
             if self.spec.cube:
@@ -664,15 +620,15 @@ def fit_k(lines, k, seed=1):
         for _it in range(15):
             if min((lab == j).sum() for j in range(k)) < 2:
                 break
-            V = [_vp_fit(N[lab == j], w[lab == j]) for j in range(k)]
-            new = np.argmin(np.array([_sin_to(N, v) for v in V]), axis=0)
+            V = [vp_fit(N[lab == j], w[lab == j]) for j in range(k)]
+            new = np.argmin(np.array([sin_to(N, v) for v in V]), axis=0)
             if (new == lab).all():
                 break
             lab = new
         if min((lab == j).sum() for j in range(k)) < 2:
             continue
-        V = [_vp_fit(N[lab == j], w[lab == j]) for j in range(k)]
-        E = np.array([_sin_to(N, v) for v in V])
+        V = [vp_fit(N[lab == j], w[lab == j]) for j in range(k)]
+        E = np.array([sin_to(N, v) for v in V])
         cost = float((w * E.min(0) ** 2).sum())
         if best is None or cost < best[0]:
             best = (cost, V, [w[lab == j].sum() for j in range(k)])
@@ -902,45 +858,6 @@ CORNERS = [tuple(s) for s in itertools.product((-1, 1), repeat=3)]
 EDGES = [(ax, s) for ax in range(3) for s in itertools.product((-1, 1), repeat=2)]
 
 
-def cut_evidence(D: Drawing, x, spec: Spec):
-    """Улики для среза у каждого угла и ребра коробки: длина необъяснённых линий рядом и видимые рёбра
-    коробки без туши рядом (доли размера рисунка)."""
-    d, R, t, f, p = unpack(x, spec)
-    pr = project(x, spec)
-    A, B, vis, _, _ = pr
-    tol = max(5.0, 0.025 * D.size)
-    unexpl = []
-    for l in D.lines:
-        q = np.array([l["a"] + (l["b"] - l["a"]) * u for u in np.linspace(0, 1, 7)])
-        if seg_dist(q, A, B).min(1).max() > tol:
-            unexpl.append(q)
-    # точки видимых рёбер без туши
-    q = edge_samples(A, B, vis, n=200, margin=0.02)
-    empty = q[sample_dt(D.dt, q) > tol] if len(q) else np.zeros((0, 2))
-    proj = lambda X: p + f * (X @ R.T + t)[:, :2] / (X @ R.T + t)[:, 2:3]  # noqa: E731
-    out = []
-    for s in CORNERS:
-        c3 = np.array(s) * d / 2
-        c2 = proj(c3[None])[0]
-        r = 0.35 * D.size
-        ev = sum(float(np.linalg.norm(u[-1] - u[0])) for u in unexpl if np.linalg.norm(u.mean(0) - c2) < r) + len([e for e in empty if np.linalg.norm(e - c2) < r]) * D.size / 200
-        out.append((ev / D.size, ("corner", s)))
-    for ax, s in EDGES:
-        o = [k for k in range(3) if k != ax]
-        c3 = np.zeros(3)
-        c3[o[0]] = s[0] * d[o[0]] / 2
-        c3[o[1]] = s[1] * d[o[1]] / 2
-        a3, b3 = c3.copy(), c3.copy()
-        a3[ax], b3[ax] = -d[ax] / 2, d[ax] / 2
-        a2, b2 = proj(np.array([a3, b3]))
-        r = 0.25 * D.size
-        near = lambda q: seg_dist(np.atleast_2d(q), a2[None], b2[None])[:, 0] < r  # noqa: E731
-        ev = sum(float(np.linalg.norm(u[-1] - u[0])) for u in unexpl if near(u.mean(0)).all()) + (near(empty).sum() if len(empty) else 0) * D.size / 200
-        out.append((ev / D.size, ("edge", ax, s)))
-    out.sort(key=lambda e: -e[0])
-    return out, len(unexpl), len(empty)
-
-
 def cut_support(D: Drawing, x, spec: Spec) -> float:
     """Доля длины видимых рёбер в плоскостях срезов, лежащих на туши: срез принимается, только если его рёбра
     нарисованы (сдвинутый угол не даёт третьей линии среза — срез его не объяснит). Видимые рёбра среза —
@@ -994,9 +911,9 @@ def cut_inits(kind: str, m: int):
     равных — и неравные: у среза ребра один край бывает мелким, а другой — почти во всю грань."""
     if kind == "edge":
         base = [(-0.6, -0.6), (3.0, 3.0)]
-        return base + ([(-0.6, 3.0), (3.0, -0.6), (0.4, 0.4)] if WIDE else [])
+        return base + [(-0.6, 3.0), (3.0, -0.6), (0.4, 0.4)]
     base = [(-0.6,) * 3, (0.4,) * 3]
-    return base + ([(2.0, -0.6, -0.6), (-0.6, 2.0, -0.6), (-0.6, -0.6, 2.0)] if WIDE else [])
+    return base + [(2.0, -0.6, -0.6), (-0.6, 2.0, -0.6), (-0.6, -0.6, 2.0)]
 
 
 def cut_candidates(D: Drawing, x0, spec0: Spec, cube: bool, nfev=10):
@@ -1022,8 +939,8 @@ def cut_candidates(D: Drawing, x0, spec0: Spec, cube: bool, nfev=10):
 
 PARALLEL = os.environ.get("SK_PARALLEL") == "1"
 # отбор гипотез среза: первого и второго (сколько подгонять с фиксированным поворотом, сколько — целиком)
-REFINE1 = dict(top=8, wide=12, wedges=5, per_pose=10) if WIDE else dict(top=4, wide=12, wedges=3)
-REFINE2 = dict(top=6, wide=16) if WIDE else dict(top=3, wide=8)
+REFINE1 = dict(top=8, wide=12, wedges=5, per_pose=10)
+REFINE2 = dict(top=6, wide=16)
 _DCACHE: dict = {}
 
 
@@ -1115,7 +1032,6 @@ def refine(D: Drawing, cands, top=4, wide=12, wedges=3, nfev_mid=80, per_pose=0)
     return x, cst, spec
 
 
-WEDGE_DIRECT = os.environ.get("SK_WEDGE", "1") == "1"
 
 
 def wedge_direct(D: Drawing, cube: bool, n_frames: int = 6):
@@ -1133,7 +1049,7 @@ def wedge_direct(D: Drawing, cube: bool, n_frames: int = 6):
     return [(c, x, j[2]) for (x, c), j in zip(fit_many(D, jobs), jobs)]
 
 
-def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses: int = 10 if WIDE else 6, force: bool = False):
+def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses: int = 10, force: bool = False):
     """Срезы. Поза коробки, искажённая срезом, — главная беда, поэтому место среза ищется от нескольких поз
     коробки сразу, а выбирается по невязке «коробка + срез», а не голой коробки. Срез принимается, только если
     объясняет рисунок намного лучше и его рёбра нарисованы; затем так же — второй срез."""
@@ -1150,16 +1066,13 @@ def try_cuts(D: Drawing, base, cube: bool, framed=(), max_cuts: int = 2, n_poses
     else:
         for xp in poses:
             groups.append(cut_candidates(D, xp, spec0, cube))
-    if WIDE and WEDGE_DIRECT:
-        groups.append(wedge_direct(D, cube))
-    cands = groups if WIDE else [q for g in groups for q in g]
-    x, cst, spec = refine(D, cands, **REFINE1)
-    if WIDE:
-        # второй проход: поза коробки от найденной формы со срезом точнее, чем у голой коробки, — места среза
-        # перебираются ещё раз от неё (срез, подогнанный к неверной позе, бывает не того размера и не там)
-        x2, c2, s2 = refine(D, cut_candidates(D, x[:spec0.n], spec0, cube), **REFINE1)
-        if c2 < cst:
-            x, cst, spec = x2, c2, s2
+    groups.append(wedge_direct(D, cube))
+    x, cst, spec = refine(D, groups, **REFINE1)
+    # второй проход: поза коробки от найденной формы со срезом точнее, чем у голой коробки, — места среза
+    # перебираются ещё раз от неё (срез, подогнанный к неверной позе, бывает не того размера и не там)
+    x2, c2, s2 = refine(D, cut_candidates(D, x[:spec0.n], spec0, cube), **REFINE1)
+    if c2 < cst:
+        x, cst, spec = x2, c2, s2
 
     def gains(new, old):
         # и во сколько раз, и на сколько: мелкое улучшение уже хорошо объяснённого рисунка — не повод для среза
@@ -1182,7 +1095,7 @@ def framed_poses(D: Drawing, cube: bool):
     """Позы по тройкам направлений: поворот как у тройки (он устойчив к линиям среза), подгоняются только
     положение, размеры и камера — голая коробка не успевает повернуться, подстраиваясь под срез."""
     out = []
-    for _, R, f, p in frames(D, top=10 if WIDE else 6):
+    for _, R, f, p in frames(D, top=10):
         x0 = frame_start(D, R, f, p)
         F = Fit(D, Spec(cube))
         x, c = F.run(x0, stages=((5, 6, 7, 0, 1, 8, 9, 10),), nfev=40)
@@ -1224,11 +1137,10 @@ STRICTNESS = {
     "sketch": dict(T=0.025, a=1.3, th=3.2, b=0.75),
     # аккуратный рисунок: строже
     "clean": dict(T=0.02, a=1.3, th=3.2, b=0.5),
-    # грубый набросок: дрожь одиночного штриха — до 4°; тревог вдвое меньше ценой части находок (README, этап 24)
+    # грубый набросок: дрожь одиночного штриха — до 4°; тревог вдвое меньше ценой части находок (HISTORY.md, этап 24)
     "rough": dict(T=0.03, a=1.3, th=4.0, b=0.75),
 }
 STRICT = os.environ.get("SK_STRICT", "sketch")  # «auto» разрешается в analyze_drawing (style.py)
-LONG_OVERSHOOT = os.environ.get("SK_LONG_OVERSHOOT", "0") == "1"  # вынос за угол любой длины по прямой ребра — не ошибка
 EXTRA = float(os.environ.get("SK_EXTRA", "2"))  # линия дальше стольких допусков от всех рёбер — «лишняя»
 
 
@@ -1258,16 +1170,7 @@ def bad_lines(D: Drawing, A, B, strict: str | None = None, skip=frozenset()):
         q = np.array([l["a"] + (l["b"] - l["a"]) * u for u in np.linspace(0, 1, 11)])
         dist = seg_dist(q, A, B)
         e = int(np.argmin(dist.mean(0)))
-        if LONG_OVERSHOOT:
-            # за концом ребра — только отход от его прямой: длинный вынос по той же прямой — приём рисования, а
-            # не ошибка перспективы (на свежих набросках это половина ложных тревог)
-            ue = u_[e]
-            r = float(np.abs((q - A[e]) @ np.array([-ue[1], ue[0]])).max())
-            t = (q - A[e]) @ ue
-            inside = (t >= 0) & (t <= np.linalg.norm(B[e] - A[e]))
-            r = max(r, float(dist[inside, e].max()) if inside.any() else 0.0)
-        else:
-            r = float(dist[:, e].max())
+        r = float(dist[:, e].max())
         w = l["b"] - l["a"]
         ang = _angle(B[e] - A[e], w)
         par = [j for j in range(len(A)) if _angle(B[j] - A[j], w) <= 1.5]
@@ -1318,7 +1221,7 @@ def analyze(path: str, cuts: bool = True, cube_intent: bool = False, strict: str
     """Разбор листа. Один предмет — его разбор; несколько (у каждого своя камера: на учебном листе кубы
     рисуют с разных точек) — {"objects": [разбор каждого], ...}."""
     D = load(path)
-    objs = [D] if intent == "vps" and not VPS_SPLIT else split(D)
+    objs = split(D)
     if len(objs) == 1:
         r = analyze_drawing(D, cuts, cube_intent, strict, intent, anchors=[a[1] for a in (anchors or []) if a[0] == 0])
         r["unchecked"] = unchecked_ink(D, [r])
@@ -1374,9 +1277,9 @@ def analyze_boxes(D: Drawing, inits, strict, out: dict, anchors=None) -> dict:
         out["error"] = "no-fit"
         return out
     poses = [base[0]] + [q[1] for q in base[3]] + framed_poses(D, False)
-    from sketch3d.multi import SPLIT, split_poses
+    from sketch3d.multi import split_poses
 
-    K, x, cost, M = fit_multi(D, poses, extra=split_poses(D) if SPLIT else ())
+    K, x, cost, M = fit_multi(D, poses, extra=split_poses(D))
     prs = M.project(x)
     if any(pr is None for pr in prs):
         out["error"] = "no-fit"  # коробка ушла за камеру — разбора нет, а не падение
@@ -1569,9 +1472,6 @@ class DropFit(Fit):
 LOO = os.environ.get("SK_LOO", "1") == "1"
 FEATS = os.environ.get("SK_FEATS", "0") == "1"  # признаки рёбер и углов для судьи (judge.py)
 JUDGE = os.environ.get("SK_JUDGE", "1") == "1"  # судья добавляет находки, когда геометрия молчит (если модель есть)
-RELOCATE = os.environ.get("SK_RELOCATE", "0") == "1"  # найденное — проверить объяснение «неверен угол»
-REDESCEND = os.environ.get("SK_REDESCEND", "0") == "1"  # уточнение модели с ограниченным штрафом за выброс
-REDESCEND_SCALE = float(os.environ.get("SK_REDESCEND_SCALE", "1.0"))
 LOO_GAIN = float(os.environ.get("SK_LOO_GAIN", "0.5"))  # без «виноватой» части невязка остального падает хотя бы вдвое
 LOO_GAIN2 = float(os.environ.get("SK_LOO_GAIN2", "0.5"))  # …или хотя бы до LOO_GAIN2, если её штрихи мимо модели явно
 LOO_STRONG = float(os.environ.get("SK_LOO_STRONG", "99"))  # «явно»: отклонение не меньше стольких допусков
@@ -1709,79 +1609,6 @@ def report(D: Drawing, out: dict, x, spec: Spec, spec_c: Spec, cost, cost_c, xc,
     return out
 
 
-def _rest_score(D: Drawing, x, spec: Spec, keep) -> float:
-    """Средняя невязка оставленных линий (по точкам штрихов, в долях 1% рисунка, с пределом «не моя линия»)."""
-    pr = project(x, spec)
-    if pr is None:
-        return float("inf")
-    A, B = pr[0], pr[1]
-    u_ = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
-    A2, B2 = A - u_ * OVERSHOOT * D.size, B + u_ * OVERSHOOT * D.size
-    s = 0.01 * D.size
-    tot = n = 0.0
-    for k in keep:
-        l = D.lines[k]
-        q = l["a"] + (l["b"] - l["a"]) * np.linspace(0.08, 0.92, 9)[:, None]
-        d = np.minimum(seg_dist(q, A2, B2).min(1) / s, 8.0)
-        tot += float(d.sum()) * l["len"]
-        n += 9 * l["len"]
-    return tot / max(n, 1e-9)
-
-
-RELOC = float(os.environ.get("SK_RELOC", "0.7"))  # другое объяснение — если остальной рисунок сходится лучше в столько раз
-
-
-def relocate(D: Drawing, x, spec: Spec, strict, bad, skip=frozenset()):
-    """Где ошибка на самом деле. Проверка нашла линии bad, но при сдвинутом угле модель часто подстраивается под
-    него, и выбивается линия в другом месте. Объяснения: «неверны отмеченные линии» и «неверен угол v» (все линии,
-    сходящиеся в нём). Для каждого — подгонка без этих линий; выбирается угол, если без него остальной рисунок
-    сходится в RELOC раз лучше, его линии при этом мимо модели, а других неверных линий не остаётся.
-    Возвращает (x, неверные линии) или None — оставить как есть."""
-    pr = project(x, spec)
-    if pr is None:
-        return None
-    A, B, vis, P, _ = pr
-    u_ = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
-    A2, B2 = A - u_ * OVERSHOOT * D.size, B + u_ * OVERSHOOT * D.size
-    by: dict = {}
-    edge_of = {}
-    for k, l in enumerate(D.lines):
-        if k in skip:
-            continue
-        q = np.array([l["a"] + (l["b"] - l["a"]) * u for u in np.linspace(0, 1, 11)])
-        e = int(np.argmin(seg_dist(q, A2, B2).mean(0)))
-        by.setdefault(e, []).append(k)
-        edge_of[k] = e
-    tot = sum(l["len"] for l in D.lines) or 1.0
-    vid = lambda p: int(np.argmin(np.linalg.norm(P - p, axis=1)))  # noqa: E731
-    ends = [(vid(A[e]), vid(B[e])) for e in range(len(A))]
-    cur = {b["line"] for b in bad}
-    hyps = [("bad", cur, sorted({edge_of[k] for k in cur if k in edge_of}))]
-    for v in range(len(P)):
-        es = [e for e in range(len(A)) if v in ends[e] and e in by]
-        if len(es) >= 2:
-            hyps.append((v, {k for e in es for k in by[e]}, es))
-    res = []
-    for name, H, es in hyps:
-        if not H or sum(D.lines[k]["len"] for k in H) > 0.35 * tot or len(D.lines) - len(H) < 6:
-            continue
-        xh, _ = DropFit(D, spec, sorted(H | set(skip)), es).run(x, stages=(None,), nfev=80)
-        prh = project(xh, spec)
-        if prh is None:
-            continue
-        keep = [k for k in range(len(D.lines)) if k not in H and k not in skip]
-        bh = bad_lines(D, prh[0], prh[1], strict, skip=skip)
-        res.append({"name": name, "x": xh, "score": _rest_score(D, xh, spec, keep), "hit": any(b["line"] in H for b in bh), "extra": [b for b in bh if b["line"] not in H], "bad": bh})
-    curr = next((r for r in res if r["name"] == "bad"), None)
-    if curr is None:
-        return None
-    alts = [r for r in res if r["name"] != "bad" and r["hit"] and not r["extra"] and r["score"] < RELOC * curr["score"]]
-    if not alts:
-        return None
-    b = min(alts, key=lambda r: r["score"])
-    return b["x"], b["bad"]
-
-
 def _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors):
     def run(drop):
         keep = [k for k in range(len(D.lines)) if k not in set(drop)]
@@ -1811,14 +1638,13 @@ def _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors):
 
 # ---------- только точки схода ----------
 VP_TOL = {"sketch": 3.0, "clean": 2.0, "rough": 4.0}  # линия мимо своей точки схода больше стольких градусов — ошибка
-VPS_SPLIT = os.environ.get("SK_VPS_SPLIT", "1") == "1"  # делить лист на предметы (у каждого свои точки схода)
 VP_AXIS = 15.0  # линия дальше стольких градусов от всех трёх направлений — не по осям (диагональ, кривая)
 
 
 def vp_lines(D: Drawing):
     """Три точки схода по всем линиям рисунка (однородные координаты) или None: лучшие тройки направлений, затем
     подгонка направлений всех линий с мягкой невязкой. Без углов и рёбер — годится для сеток, нескольких коробок,
-    построений (на построениях дизайнеров OpenSketch: README, этап 19)."""
+    построений (на построениях дизайнеров OpenSketch: HISTORY.md, этап 19)."""
     from scipy.spatial.transform import Rotation
 
     from sketch3d import anchor
@@ -1910,7 +1736,7 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         intent = "cube"
     cube_intent = intent == "cube"
     if intent == "auto" and AUTO_TYPE and _auto and not anchors and _stage == 0:
-        # что нарисовано — по тому, сколько линий объясняет модель (README, этап 26)
+        # что нарисовано — по тому, сколько линий объясняет модель (HISTORY.md, этап 26)
         r1 = analyze_drawing(D, cuts, cube_intent, strict, "auto", anchors, _stage, _auto=False)
         u1 = unexplained_share(r1)
         if u1 <= AUTO_U1 and "A" in r1:
@@ -1939,19 +1765,6 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         return out
     if intent == "boxes":
         return analyze_boxes(D, inits, strict, out, anchors=anchors)
-    from sketch3d import graph
-
-    if _stage == 0 and not anchors and intent in ("box", "cube"):
-        # разбор только через каркас (SK_V2=1); если каркас не собрался — старый путь
-        r = graph.analyze(D, intent, strict)
-        if r is not None:
-            return r
-    sk = None
-    if graph.HYBRID and not anchors and intent in ("box", "cube"):
-        # каркас рисунка — ещё одно начало подгонки (коробка по его углам) и проверка углов ниже
-        sk = graph.skeleton(D, strict)
-        if sk is not None:
-            inits = [sk["x"]] + list(inits)
     if GUIDES and _stage == 0:
         # построения, которые сбили бы саму подгонку (модель принимает длинный луч за ребро): кандидаты — до
         # подгонки, по расположению; подгонка без них; кандидат признаётся построением, только если идёт в точку
@@ -1967,14 +1780,6 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         out["error"] = "no-fit"
         return out
     x, cost, spec = mb
-    if REDESCEND and not spec.cuts:
-        # уточнение с ограниченным штрафом за выброс (Коши): «мягкой» невязке дешевле развести ошибку одного ребра
-        # по всем рёбрам понемногу, чем признать одно ребро выбросом, — так ошибка «поглощается»
-        Fr = Fit(D, spec)
-        Fr.loss, Fr.f_scale = "cauchy", REDESCEND_SCALE
-        xr, _ = Fr.run(x, stages=(None,), nfev=150)
-        if project(xr, spec) is not None:
-            x = xr
     # куб: та же форма (с тем же срезом), но равные рёбра; начало — от найденной модели
     spec_c = Spec(True, spec.cuts)
     Fc = Fit(D, spec_c)
@@ -2055,38 +1860,13 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
             A, B, vis, P, Pv = project(x, spec)
             bad, guides = judge(A, B, x)
     if jclf is not None and not bad and out.get("cands"):
-        # геометрия ничего не нашла — судья (обучен на синтетике, README этап 22) уверен, что ошибка есть и где
+        # геометрия ничего не нашла — судья (обучен на синтетике, HISTORY.md, этап 22) уверен, что ошибка есть и где
         pj, cj = _judge.decide(jclf, out)
         out["judge_p"] = pj
         if pj > _judge.THRESH and cj is not None:
             bad = _judge.as_bad(D, xj, spec, cj["lines"], pj)
             x = xj
             A, B, vis, P, Pv = project(x, spec)
-    if RELOCATE and bad and not anchor_info and not spec.cuts:
-        # нашлось — но там ли ошибка? (сдвинутый угол часто «выбивает» линию в другом месте)
-        rl = relocate(D, x, spec, strict, bad, skip=frozenset(guides))
-        if rl is not None:
-            x = rl[0]
-            A, B, vis, P, Pv = project(x, spec)
-            bad, guides = judge(A, B, x)
-    if sk is not None and not anchor_info:
-        ct = graph.corner_test(sk)
-        out["graph"] = graph.graph_info(sk, ct)
-        if not bad and ct is not None and ct[0] > graph.CORNER_K * sk["ctol"] and ct[0] > graph.CORNER_REL * ct[3]:
-            # угол, без которого остальные углы каркаса сходятся заметно лучше и который выбивается из их разброса —
-            # ошибка, которую подгонка по линиям «поглотила»: коробка — без его линий
-            cl = graph.corner_lines(sk, ct[1], D, guides)
-            xr, _ = DropFit(D, spec, sorted(set(cl) | set(guides))).run(x, stages=(None,), nfev=150)
-            if project(xr, spec) is not None:
-                x = xr
-                A, B, vis, P, Pv = project(x, spec)
-                bad, guides = judge(A, B, x)
-            have = {b["line"] for b in bad}
-            for m in cl:
-                if m not in have:
-                    l = D.lines[m]
-                    bad.append({"line": m, "off": float(ct[0]), "angle": 0.0, "edge": -1, "a": l["a"].tolist(), "b": l["b"].tolist(), "off_a": 0.0, "off_b": 0.0, "tol": float(sk["ctol"])})
-            out["graph"]["flagged"] = True
     return report(D, out, x, spec, spec_c, cost, cost_c, xc, bad, guides, strict, intent, cube_intent, anchor_info)
 
 

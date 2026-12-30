@@ -122,23 +122,30 @@ def merge_segments(seg: np.ndarray, width: float, ang_tol: float = 3.0, gap: flo
     return out
 
 
-def detect_lines(path: str, detector: str = "lsd") -> dict:
-    """detector: "lsd" (OpenCV) или "deeplsd[:веса[:флаги…]]", например "deeplsd:md:nofilt:x0.5".
-
-    Флаги DeepLSD: nfa — строгий отбор по градиенту, nofilt — без отбора по полям, xS — масштаб перед сетью.
-    """
+def detect_lines(path: str) -> dict:
+    """Линии рисунка: тушь, отрезки LSD (OpenCV), сведённые в линии."""
     img = load_gray(path)
     norm = normalize(img)
     mask = ink_mask(norm)
     width = stroke_width(mask)
-    if detector.startswith("deeplsd"):
-        from .deeplsd import deeplsd_segments
-
-        parts = detector.split(":")
-        flags = parts[2:]
-        scale = next((float(f[1:]) for f in flags if f.startswith("x")), 1.0)
-        seg = deeplsd_segments(norm, parts[1] if len(parts) > 1 else "md", "nfa" in flags, "nofilt" not in flags, scale)
-    else:
-        seg = lsd_segments(norm)
+    seg = lsd_segments(norm)
     lines = merge_segments(seg, width)
     return {"img": img, "norm": norm, "mask": mask, "width": width, "segments": seg, "lines": lines}
+
+
+def vp_fit(segs: np.ndarray, w: np.ndarray) -> np.ndarray:
+    """Точка схода группы отрезков (однородная, в нормированных координатах): min Σ w (l·v)²."""
+    a, b = segs[:, :2], segs[:, 2:]
+    l = np.cross(np.c_[a, np.ones(len(a))], np.c_[b, np.ones(len(b))])
+    l /= np.linalg.norm(l[:, :2], axis=1)[:, None]
+    _, _, vt = np.linalg.svd(l * np.sqrt(w)[:, None])
+    return vt[-1]
+
+
+def sin_to(segs: np.ndarray, v: np.ndarray) -> np.ndarray:
+    a, b = segs[:, :2], segs[:, 2:]
+    d = (b - a) / np.linalg.norm(b - a, axis=1)[:, None]
+    m = (a + b) / 2
+    u = (v[:2][None, :] - m * v[2]) * np.sign(v[2] or 1)
+    u /= np.maximum(np.linalg.norm(u, axis=1), 1e-12)[:, None]
+    return np.abs(d[:, 0] * u[:, 1] - d[:, 1] * u[:, 0])

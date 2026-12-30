@@ -1,7 +1,7 @@
 """Подбор порогов «неверной линии» по сохранённым подогнанным моделям (evaluate с SK_SAVE=папка):
 без новой подгонки, за секунды. Подбор — на одной половине рисунков, проверка — на другой.
 
-    python -m sketch3d.tune data1 models1 [data2 models2 ...]
+    python -m sketch3d.bench.tune data1 models1 [data2 models2 ...]
 """
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from sketch3d.core import _angle, seg_dist  # noqa: E402
-from sketch3d.evaluate import judge  # noqa: E402
+from sketch3d.bench.evaluate import judge  # noqa: E402
 
 
 def features(r: dict, overshoot: float):

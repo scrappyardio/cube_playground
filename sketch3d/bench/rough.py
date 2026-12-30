@@ -2,7 +2,7 @@
 сдвигом и поворотом, вынос за угол или недотяг, разрывы, нажим (толщина и тон вдоль штриха), бледные невидимые
 рёбра, неровная бумага. Для замера распознавания на набросках, похожих на настоящие.
 
-    python -m sketch3d.rough sketch3d/data/synth_test sketch3d/data/synth_rough [--seed 7]
+    python -m sketch3d.bench.rough sketch3d/data/synth_test sketch3d/data/synth_rough [--seed 7]
 """
 from __future__ import annotations
 

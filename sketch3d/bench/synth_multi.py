@@ -1,8 +1,8 @@
 """Рисунки из двух коробок с одной камерой (длинная коробка и куб перед ней, коробка на коробке, рядом) — с
 известными ошибками. Для проверки разбора нескольких коробок (multi.py).
 
-    python -m sketch3d.synth_multi <папка> [n] [--seed S]
-    python -m sketch3d.synth_multi --eval <папка> [--n N]     # разбор и оценка
+    python -m sketch3d.bench.synth_multi <папка> [n] [--seed S]
+    python -m sketch3d.bench.synth_multi --eval <папка> [--n N]     # разбор и оценка
 
 Ошибки (как у одиночных фигур, но в одной из коробок):
 - corner — угол коробки не на месте; edge — ребро мимо точки схода;
@@ -20,10 +20,10 @@ import time
 import cv2
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from sketch3d.camera import Camera, look_at, random_rotation, yaw  # noqa: E402
 from sketch3d.geometry import box_planes, build  # noqa: E402
-from sketch3d.synth import H, W, draw, visibility  # noqa: E402
+from sketch3d.bench.synth import H, W, draw, visibility  # noqa: E402
 
 ERRORS = ["none", "corner", "edge", "camera"]
 OCCLUDE = os.environ.get("SK_SYNTH_OCC", "1") == "1"  # рёбра, закрытые другой коробкой, — как невидимые

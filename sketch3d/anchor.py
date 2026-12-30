@@ -10,7 +10,7 @@ import os
 import numpy as np
 
 from sketch3d import core
-from sketch3d.core import OVERSHOOT, Fit, Spec, seg_dist, unpack
+from sketch3d.core import OVERSHOOT, Fit, seg_dist
 
 W_ANCHOR = float(os.environ.get("SK_WANCHOR", "10"))  # во сколько раз опорная линия сильнее обычной
 # у нескольких коробок поворот общий: при весе 10 дрожь опорного штриха перекашивает соседнюю коробку (ложные тревоги

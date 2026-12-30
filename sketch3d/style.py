@@ -14,9 +14,41 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def features(D) -> dict:
-    from sketch3d.graph import consolidate
+def stroke_groups(L: list, size: float, ang=3.5, dtol=0.012, gap=0.03) -> list:
+    """Штрихи одной задуманной линии: почти параллельны, лежат на одной прямой и перекрываются (или почти
+    смыкаются). Возвращает группы номеров штрихов."""
+    from sketch3d.core import _angle
 
+    n = len(L)
+    parent = list(range(n))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    tol = max(3.0, dtol * size)
+    U = [(l["b"] - l["a"]) / (l["len"] + 1e-9) for l in L]
+    for i in range(n):
+        a, u = L[i]["a"], U[i]
+        nrm = np.array([-u[1], u[0]])
+        for j in range(i + 1, n):
+            if _angle(u, U[j]) > ang:
+                continue
+            if max(abs((L[j]["a"] - a) @ nrm), abs((L[j]["b"] - a) @ nrm)) > tol:
+                continue
+            t = sorted([(L[j]["a"] - a) @ u, (L[j]["b"] - a) @ u])
+            if t[0] > L[i]["len"] + gap * size or t[1] < -gap * size:
+                continue
+            parent[root(i)] = root(j)
+    groups: dict = {}
+    for i in range(n):
+        groups.setdefault(root(i), []).append(i)
+    return list(groups.values())
+
+
+def features(D) -> dict:
     L = [l for l in D.lines if l["len"] >= 0.04 * D.size]
     if len(L) < 4:
         return {"multi": 0.0, "rms": 0.0, "frag": 0.0, "n": len(L)}
@@ -24,15 +56,14 @@ def features(D) -> dict:
     # кривизна: отклонение туши от прямой отрезка, в долях длины
     rms = float(np.average([l["rms"] / max(l["len"], 1.0) for l in L], weights=w))
     # несколько штрихов на одну линию: доля длины в группах из двух и более штрихов
-    C = consolidate(type("Dx", (), {"lines": L, "size": D.size})())
-    multi = sum(sum(L[m]["len"] for m in c["members"]) for c in C if len(c["members"]) >= 2) / float(w.sum())
+    multi = sum(sum(L[m]["len"] for m in g) for g in stroke_groups(L, D.size) if len(g) >= 2) / float(w.sum())
     # рваность: сколько кусков туши приходится на линию (сшитые штрихи-разрывы)
     frag = float(np.average([l.get("n", 1) for l in L], weights=w))
     return {"multi": float(multi), "rms": rms * 100, "frag": frag, "n": len(L)}
 
 
 # вероятность «нарисовано наброском» — логистическая по доле двойных штрихов и рваности (обучена на 1200 свежих
-# синтетических рисунках, на отложенной половине стиль угадан в 88%; README, этап 25). Тон туши не берётся: он
+# синтетических рисунках, на отложенной половине стиль угадан в 88%; HISTORY.md, этап 25). Тон туши не берётся: он
 # зависит от кисти и нажима, а не от аккуратности.
 COEF = (4.82, 1.96, -8.08)
 CLEAN_BELOW = float(os.environ.get("SK_STYLE_CLEAN", "0.3"))

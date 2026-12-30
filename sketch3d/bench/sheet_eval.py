@@ -1,7 +1,7 @@
 """Проверка листов с несколькими предметами: синтетические рисунки собираются по четыре на лист (2×2,
 у каждого своя камера), лист разбирается целиком, и каждый предмет судится так же, как одиночный рисунок.
 
-    python -m sketch3d.sheet_eval <папка синтетики> [--sheets 10] [--out папка]
+    python -m sketch3d.bench.sheet_eval <папка синтетики> [--sheets 10] [--out папка]
 
 Что видно: сколько предметов найдено на листе (должно быть 4) и сколько из них разобраны верно —
 это сравнивается с разбором тех же рисунков по одному (eval_last.json, если есть).
@@ -16,9 +16,9 @@ from concurrent.futures import ProcessPoolExecutor
 import cv2
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from sketch3d.core import analyze, objects_of  # noqa: E402
-from sketch3d.evaluate import judge  # noqa: E402
+from sketch3d.bench.evaluate import judge  # noqa: E402
 
 GAP = 40  # поля между рисунками на листе, px
 
@@ -64,7 +64,7 @@ def one(args):
 def main(argv):
     d = argv[0]
     n = int(argv[argv.index("--sheets") + 1]) if "--sheets" in argv else 10
-    out = argv[argv.index("--out") + 1] if "--out" in argv else os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "sheets")
+    out = argv[argv.index("--out") + 1] if "--out" in argv else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "out", "sheets")
     os.makedirs(out, exist_ok=True)
     # кубы — в режиме «Кубы» у одиночных, а лист разбирается свободно: берём коробки и срезы
     idx = [t for t in json.load(open(os.path.join(d, "index.json"))) if t["kind"] != "cube"]
