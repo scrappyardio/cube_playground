@@ -46,7 +46,7 @@ try {
   const page = ([x, y]) => [box.x + (x / 1200) * box.width, box.y + (y / 900) * box.height];
   const drawEdges = async (E) => {
     for (const e of E) {
-      await pg.click(`[data-pen="${e.hidden ? "dash" : "solid"}"]`);
+      await pg.click(`[data-tool="${e.hidden ? "dash" : "pen"}"]`);
       const a = page(e.a), c = page(e.b);
       await pg.mouse.move(a[0], a[1]);
       await pg.mouse.down();
@@ -68,6 +68,11 @@ try {
   ok(score >= 90 && (await pg.textContent("#scoreGrade")) === "Отлично", `балл правильного куба ${score} — «${await pg.textContent("#scoreGrade")}»`);
   ok((await pg.$$("#scoreParts .sbar")).length === 4 && (await pg.$$eval("#good li.y", (x) => x.length)) >= 3, "разбивка балла из 4 частей и что получилось");
   ok((await pg.$$eval("#drwSlot svg line[stroke='#d9772b'], #drwSlot svg line[stroke='#3b6fd6'], #drwSlot svg line[stroke='#c0479a']", (x) => x.length)) >= 9, "рёбра раскрашены по направлениям");
+  await pg.keyboard.press("t");
+  await pg.keyboard.press("h");
+  ok((await pg.$$("#drwSlot svg circle")).length >= 1 && (await pg.$$("#drwSlot svg line[stroke='#5b636e']")).length === 1, "T — лучи к точкам схода, H — горизонт");
+  await pg.keyboard.press("t");
+  await pg.keyboard.press("h");
   await pg.click("#toJournal");
   await pg.waitForFunction(() => /журнале/.test(document.getElementById("toJournal").textContent));
   ok(JSON.parse(fs.readFileSync(JOURNAL, "utf8")).length === 1, "«В журнал» сохраняет запись в файл");
@@ -80,6 +85,28 @@ try {
   ok((await strokes()) === 11 && (await pg.$eval("#padHint", (e) => e.hidden)), "после перезагрузки рисунок на месте");
   await pg.click("#wipe");
   ok((await strokes()) === 0 && (await pg.$eval("#check", (e) => e.disabled)), "«Стереть всё» очищает лист");
+  // инструменты: прямая, ластик, отменить / вернуть
+  const drag = async (p0, p1, n = 12) => { const a = page(p0), c = page(p1); await pg.mouse.move(a[0], a[1]); await pg.mouse.down(); for (let t = 1; t <= n; t++) await pg.mouse.move(a[0] + ((c[0] - a[0]) * t) / n, a[1] + ((c[1] - a[1]) * t) / n + (t % 2 ? 3 : -3)); await pg.mouse.up(); };
+  const strokeList = () => pg.evaluate(() => JSON.parse(localStorage.getItem("sketch3d.strokes") || "[]"));
+  await pg.keyboard.press("l");
+  await drag([200, 300], [800, 300]);
+  let sl = await strokeList();
+  ok(sl.length === 1 && sl[0].pts.length === 2, "«Прямая» (L) рисует ровный отрезок из двух точек");
+  await pg.keyboard.press("e");
+  await drag([500, 250], [500, 350], 6);
+  sl = await strokeList();
+  ok(sl.length === 2, `ластик (E) разрезает линию на две (${sl.length})`);
+  await pg.keyboard.press("Meta+z");
+  ok((await strokeList()).length === 1, "⌘Z отменяет стирание");
+  await pg.keyboard.press("Meta+Shift+z");
+  ok((await strokeList()).length === 2, "⇧⌘Z возвращает");
+  await pg.keyboard.press("b");
+  await pg.keyboard.down("Shift");
+  await drag([200, 500], [700, 600]);
+  await pg.keyboard.up("Shift");
+  sl = await strokeList();
+  ok(sl.length === 3 && sl[2].pts.length === 2, "карандаш с Shift — прямая");
+  await pg.click("#wipe");
   // тот же куб, но один видимый угол сдвинут на 45 px — ошибка должна найтись
   const E = cube(), top = E.filter((e) => !e.hidden).map((e) => e.a).reduce((m, p) => (p[1] < m[1] ? p : m));
   const moved = [top[0] + 45, top[1] + 10];
@@ -105,6 +132,9 @@ try {
   ok(JSON.parse(fs.readFileSync(JOURNAL, "utf8")).length === 1, "запись удалена из файла");
   await pg.click("#jBody [data-open]");
   ok(!!(await pg.$("#pad")) && (await strokes()) === 12, "«На лист» возвращает рисунок из журнала");
+  await pg.click("#example");
+  await pg.waitForFunction(() => /ошиб/.test(document.getElementById("status").textContent), null, { timeout: 300000 });
+  ok(/^ошибок: \d/.test(await pg.textContent("#status")), "«Пример» — куб с ошибкой, ошибка найдена");
   await pg.click("#quit");
   await pg.waitForTimeout(1500);
   ok((await pg.$eval("#off", (e) => !e.hidden)) && srv.exitCode !== null, "«Выключить» выключает приложение");

@@ -1,6 +1,6 @@
 """Рисунки многогранников «от руки» с известными ошибками и полной разметкой.
 
-    python -m sketch3d.bench.synth <папка> [n] [--seed S]
+    python -m sketch3d.bench.synth <папка> [n] [--seed S] [--kinds cube,box] [--frontal]
 
 Для каждого рисунка — PNG и JSON: форма (вершины, грани, рёбра, срезы), камера, где на картинке
 нарисованы вершины, какие рёбра видны и какие ошибки внесены (вершины, рёбра, величина).
@@ -29,21 +29,36 @@ KINDS = ["cube", "box", "cut_corner", "cut_edge", "wedge", "cut_two"]
 ERRORS = ["none", "corner", "edge", "cut", "proportion"]
 
 
-def place(rng: np.random.Generator, poly: Poly, standing: bool):
-    """Поворот предмета, камера и проверка, что предмет целиком в кадре и не слишком мал."""
+def place(rng: np.random.Generator, poly: Poly, standing: bool, frontal: bool = False):
+    """Поворот предмета, камера и проверка, что предмет целиком в кадре и не слишком мал.
+    frontal — грань к зрителю (одноточечная перспектива, как в учебных упражнениях): камера смотрит почти вдоль
+    ребра предмета, предмет сбоку от направления взгляда; боковые грани могут быть видны почти ребром."""
     for _ in range(400):
-        Rw = yaw(rng.uniform(0, 2 * np.pi)) if standing else random_rotation(rng)
-        X = poly.V @ Rw.T
-        size = np.linalg.norm(np.ptp(X, 0))
-        fov = np.radians(rng.uniform(30, 65))
-        f = (W / 2) / np.tan(fov / 2)
-        dist = rng.uniform(2.2, 4.5) * size
-        el = np.radians(rng.uniform(-50, 55))
-        az = rng.uniform(0, 2 * np.pi)
-        eye = dist * np.array([np.cos(el) * np.sin(az), np.sin(el), np.cos(el) * np.cos(az)])
-        # предмет не обязательно в центре кадра
-        tgt = rng.normal(0, 0.15 * size, 3)
-        R = look_at(eye, tgt, roll=np.radians(rng.normal(0, 3)))
+        if frontal:
+            Rw = yaw(rng.integers(4) * np.pi / 2 + np.radians(rng.normal(0, 4)))
+            X = poly.V @ Rw.T
+            size = np.linalg.norm(np.ptp(X, 0))
+            fov = np.radians(rng.uniform(30, 65))
+            f = (W / 2) / np.tan(fov / 2)
+            dist = rng.uniform(0.9, 1.8) * size  # ближе: дальняя грань заметно меньше ближней, как в упражнениях
+            # взгляд почти вдоль оси z предмета, сам предмет — в стороне от него (точка схода не в центре предмета)
+            tgt = np.r_[rng.uniform(-0.8, 0.8, 2) * size, 0.0]
+            d = np.array([np.radians(rng.normal(0, 3)), np.radians(rng.normal(0, 3)), 1.0])
+            eye = tgt + dist * d / np.linalg.norm(d)
+            R = look_at(eye, tgt, roll=np.radians(rng.normal(0, 1.5)))
+        else:
+            Rw = yaw(rng.uniform(0, 2 * np.pi)) if standing else random_rotation(rng)
+            X = poly.V @ Rw.T
+            size = np.linalg.norm(np.ptp(X, 0))
+            fov = np.radians(rng.uniform(30, 65))
+            f = (W / 2) / np.tan(fov / 2)
+            dist = rng.uniform(2.2, 4.5) * size
+            el = np.radians(rng.uniform(-50, 55))
+            az = rng.uniform(0, 2 * np.pi)
+            eye = dist * np.array([np.cos(el) * np.sin(az), np.sin(el), np.cos(el) * np.cos(az)])
+            # предмет не обязательно в центре кадра
+            tgt = rng.normal(0, 0.15 * size, 3)
+            R = look_at(eye, tgt, roll=np.radians(rng.normal(0, 3)))
         cam = Camera(R, eye, f, np.array([W / 2, H / 2]), (W, H))
         if (cam.to_cam(X)[:, 2] <= 0.2 * size).any():
             continue
@@ -55,9 +70,9 @@ def place(rng: np.random.Generator, poly: Poly, standing: bool):
         centers = np.array([X[f].mean(0) for f in poly.faces])
         to_eye = cam.t - centers
         cosv = ((poly.normals @ Rw.T) * to_eye).sum(1) / np.linalg.norm(to_eye, axis=1)
-        if (np.abs(cosv) < 0.12).any():
+        if not frontal and (np.abs(cosv) < 0.12).any():
             continue
-        if min(np.linalg.norm(p[i] - p[j]) for i, j, *_ in poly.edges) < 25:
+        if min(np.linalg.norm(p[i] - p[j]) for i, j, *_ in poly.edges) < (15 if frontal else 25):
             continue
         return Rw, cam
     return None
@@ -105,7 +120,7 @@ def draw(img, P, edges, ev, rng, hidden="dashed", style=None, bend=None):
             cv2.polylines(img, [np.round(pts).astype(np.int32)], False, col, w, cv2.LINE_AA)
 
 
-def make(rng: np.random.Generator, kind: str | None = None, error: str | None = None) -> dict | None:
+def make(rng: np.random.Generator, kind: str | None = None, error: str | None = None, frontal: bool = False) -> dict | None:
     poly = random_shape(rng, kind)
     error = error or rng.choice(ERRORS, p=[0.34, 0.2, 0.2, 0.13, 0.13])
     if error == "cut" and not poly.cuts:
@@ -123,7 +138,7 @@ def make(rng: np.random.Generator, kind: str | None = None, error: str | None = 
         drawn = build(planes, kind=poly.kind, dims=tuple(np.array(poly.dims) * s), cuts=poly.cuts)
     else:
         drawn = poly
-    placed = place(rng, drawn, standing=rng.random() < 0.5)
+    placed = place(rng, drawn, standing=rng.random() < 0.5, frontal=frontal)
     if placed is None:
         return None
     Rw, cam = placed
@@ -162,7 +177,8 @@ def make(rng: np.random.Generator, kind: str | None = None, error: str | None = 
         err.update(axis=int(np.argmax(np.array(drawn.dims) / np.array(poly.dims))), ratio=float(max(np.array(drawn.dims) / np.array(poly.dims))))
     # рисунок
     img = np.full((H, W), 236, np.uint8)
-    hidden = rng.choice(["dashed", "solid", "omit"], p=[0.4, 0.35, 0.25])
+    # фронтальный куб обычно рисуют «прозрачным»: дальняя грань видна целиком
+    hidden = rng.choice(["dashed", "solid", "omit"], p=[0.5, 0.5, 0.0] if frontal else [0.4, 0.35, 0.25])
     edges = list(drawn.edges)
     if bend:
         # ребро мимо: все остальные рёбра как есть, это — от опорного конца к повёрнутой точке
@@ -203,10 +219,12 @@ def main(argv):
     seed = int(argv[argv.index("--seed") + 1]) if "--seed" in argv else 1
     os.makedirs(out, exist_ok=True)
     rng = np.random.default_rng(seed)
+    frontal = "--frontal" in argv
+    kinds = argv[argv.index("--kinds") + 1].split(",") if "--kinds" in argv else KINDS
     idx = []
     k = 0
     while len(idx) < n:
-        r = make(rng, kind=KINDS[k % len(KINDS)])
+        r = make(rng, kind=kinds[k % len(kinds)], frontal=frontal)
         k += 1
         if r is None:
             continue

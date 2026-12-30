@@ -24,7 +24,7 @@ os.environ.setdefault("SK_PARALLEL", "1")  # один рисунок за раз
 from sketch3d.compare_ref import compare  # noqa: E402
 from sketch3d.core import INTENTS, analyze  # noqa: E402
 from sketch3d.explain import SLIGHT, explain_sheet  # noqa: E402
-from sketch3d.score import line_axes, score_sheet  # noqa: E402
+from sketch3d.score import line_axes, overlay, score_sheet  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOCK = threading.Lock()  # разбор тяжёлый: по одному
@@ -96,6 +96,7 @@ def run(payload: dict) -> dict:
         as_cube = cube or (intent == "auto" and len(objs) == 1 and objs[0].get("kind") == "box" and not objs[0].get("not_cube") and (objs[0].get("ratio") or 9) < SLIGHT)
         res["score"] = score_sheet(r, res["issues"], as_cube)
         res["axes"] = [[j for j, _ in line_axes(o)] for o in objs]
+        res["overlay"] = [overlay(o) for o in objs]
         if pad:
             res["issues"].append({"sev": 0, "kind": "strict_auto", "title": "Строгость: набросок (рисунок на странице)", "text": "Для рисунка, нарисованного здесь, «Авто» проверяет как набросок: вынос за угол и лёгкая дрожь штриха — не ошибка. Строже — кнопка «Аккуратный».", "marks": {}})
         if payload.get("view") and "A" in r:

@@ -199,3 +199,45 @@ def score_sheet(r: dict, issues: list, cube: bool) -> dict | None:
     out["summary"] = summary(out, cube)
     out["axis_colors"] = list(AXIS_COLORS)
     return out
+
+
+def overlay(o: dict) -> dict:
+    """Для слоёв страницы: точки схода (или None — направление без схода, рёбра параллельны), направление каждого
+    ребра предмета и горизонт — прямая через точки схода двух «лежачих» направлений (вертикаль — то направление,
+    чьи рёбра на рисунке ближе всего к вертикали)."""
+    V = vanishing_points(o)
+    if V is None or "A" not in o:
+        return {}
+    A, B = np.array(o["A"], float), np.array(o["B"], float)
+    size = float(o.get("size") or 1)
+    c = np.array(o.get("p") or (A.mean(0) if len(A) else [0, 0]), float)
+    pts, dirs = [], []
+    for v in V:
+        far = abs(v[2]) < 1e-9 or np.linalg.norm(v[:2] / v[2] - c) > 60 * size
+        pts.append(None if far else [float(v[0] / v[2]), float(v[1] / v[2])])
+        dirs.append(v[:2] / (np.linalg.norm(v[:2]) or 1) if far else None)
+    edge_axis = []
+    for a, b in zip(A, B):
+        devs = [_angle_to_vp(a, b, v) for v in V]
+        edge_axis.append(int(np.argmin(devs)))
+    # вертикальное направление: средний наклон его рёбер ближе всего к вертикали
+    tilt = []
+    for j in range(3):
+        es = [(b - a) for a, b, k in zip(A, B, edge_axis) if k == j]
+        tilt.append(np.mean([abs(e[0]) / (np.linalg.norm(e) or 1) for e in es]) if es else 9)
+    up = int(np.argmin(tilt))
+    h = [j for j in range(3) if j != up]
+    horizon = None
+    p0, p1 = pts[h[0]], pts[h[1]]
+    if p0 and p1:
+        horizon = [p0, p1]
+    elif p0 or p1:
+        q = np.array(p0 or p1)
+        d = dirs[h[1]] if p0 else dirs[h[0]]
+        horizon = [list(q - d * 3 * size), list(q + d * 3 * size)]
+    if horizon:
+        # продлить горизонт за края рисунка
+        q0, q1 = np.array(horizon[0]), np.array(horizon[1])
+        d = (q1 - q0) / (np.linalg.norm(q1 - q0) or 1)
+        horizon = [list(map(float, q0 - d * 20 * size)), list(map(float, q1 + d * 20 * size))]
+    return {"vps": pts, "edge_axis": edge_axis, "horizon": horizon, "up": up}
