@@ -73,6 +73,9 @@ try {
   ok((await pg.$$("#drwSlot svg circle")).length >= 1 && (await pg.$$("#drwSlot svg line[stroke='#5b636e']")).length === 1, "T — лучи к точкам схода, H — горизонт");
   await pg.keyboard.press("t");
   await pg.keyboard.press("h");
+  await pg.keyboard.press("3");
+  ok(!(await pg.$eval("#m3d", (e) => e.hidden)) && /Рёбра 1,0/.test(await pg.textContent("#v3Info")), "3 — предмет в 3D");
+  await pg.keyboard.press("Escape");
   await pg.click("#toJournal");
   await pg.waitForFunction(() => /журнале/.test(document.getElementById("toJournal").textContent));
   ok(JSON.parse(fs.readFileSync(JOURNAL, "utf8")).length === 1, "«В журнал» сохраняет запись в файл");

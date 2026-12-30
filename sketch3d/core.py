@@ -340,6 +340,19 @@ def polyhedron(x, spec: Spec):
     return faces
 
 
+def edges3d(x, spec: Spec) -> list:
+    """Рёбра предмета в его собственных координатах (для 3D-вида на странице)."""
+    E: dict = {}
+    for _, poly in polyhedron(x, spec):
+        for k in range(len(poly)):
+            p0, p1 = poly[k], poly[(k + 1) % len(poly)]
+            if np.linalg.norm(p1 - p0) < 1e-9:
+                continue
+            ka, kb = tuple(np.round(p0, 7)), tuple(np.round(p1, 7))
+            E.setdefault((ka, kb) if ka <= kb else (kb, ka), [p0.tolist(), p1.tolist()])
+    return list(E.values())
+
+
 def project(x, spec: Spec):
     """Рёбра на картинке: A, B (концы), видимость; вершины на картинке (уникальные) и их видимость."""
     d, R, t, f, p = unpack(x, spec)
@@ -1583,6 +1596,8 @@ def report(D: Drawing, out: dict, x, spec: Spec, spec_c: Spec, cost, cost_c, xc,
         cube_worse=float(worse),
         cube_gain=float(gain),
         cube_model=cube,
+        edges3d=edges3d(x, spec),
+        t=list(map(float, unpack(x, spec)[2])),
         cost=cost,
         cost_cube=cost_c,
         dims=d.tolist(),
@@ -1723,8 +1738,32 @@ def unexplained_share(r: dict) -> float:
 
 
 AUTO_TYPE = os.environ.get("SK_AUTO_TYPE", "1") == "1"  # «не знаю»: одна форма → несколько коробок → только точки схода
+AUTO_BOX = os.environ.get("SK_AUTO_BOX", "1") == "1"  # «не знаю»: коробка с ошибками, а не срез, если коробка почти объясняет
+AUTO_BOX_MAX = int(os.environ.get("SK_AUTO_BOX_MAX", "4"))  # …отметив не больше стольких линий
 AUTO_U1 = float(os.environ.get("SK_AUTO_U1", "0.25"))  # одна форма не объясняет больше такой доли линий — пробовать несколько
 AUTO_U2 = float(os.environ.get("SK_AUTO_U2", "0.2"))  # и несколько коробок не объясняют — сцена: только точки схода
+
+
+CUBE_K = [float(v) for v in os.environ.get("SK_CUBE_K", "0.5,0.7,1.4").split(",") if v]
+
+
+def fit_cube(D: Drawing, x, spec_c: Spec):
+    """Куб с той же камерой, что модель x. Ещё — от камер с другим объективом: фокус и расстояние до предмета
+    умножены на одно число, ближняя грань на картинке та же, а перспектива сильнее или слабее. У фронтального
+    вида (грань к зрителю) глубину по рисунку не измерить: брусок при одном объективе — это куб при другом, и
+    подгонка от одного начала застревает в бруске (ложное «не куб»; замер: фронтальные кубы)."""
+    Fc = Fit(D, spec_c)
+    best = Fc.run(x.copy(), stages=(None,))
+    for k in CUBE_K:
+        x0 = x.copy()
+        x0[8] += np.log(k)
+        x0[5:8] = x0[5:8] * k
+        if project(x0, spec_c) is None:
+            continue
+        xc, c = Fc.run(x0, stages=(None,))
+        if c < best[1] and project(xc, spec_c) is not None:
+            best = (xc, c)
+    return best
 
 
 def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None, _stage=0, _auto=True) -> dict:
@@ -1780,11 +1819,24 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         out["error"] = "no-fit"
         return out
     x, cost, spec = mb
+    if intent == "auto" and AUTO_BOX and spec.cuts and not anchors and D.path in BEST_BASE:
+        # «не знаю»: срез объясняет рисунок лучше, но и простая коробка объясняет его, отметив лишь несколько линий.
+        # Чаще это неточный угол куба или коробки, чем задуманный срез: ответ — коробка с ошибками, срез — подсказкой
+        # (иначе срез «съедает» ошибку угла; замер: фронтальные кубы и пример на странице)
+        xb, _, sb = BEST_BASE[D.path]
+        prb = project(xb, sb)
+        if prb is not None and len(bad_lines(D, prb[0], prb[1], strict)) <= AUTO_BOX_MAX:
+            rb = analyze_drawing(D, cuts, False, strict, "box", anchors, _stage, _auto=False)
+            prc = project(x, spec)
+            if "A" in rb and prc is not None:
+                rb["alt_cut"] = {"kind": spec.kind(x), "A": prc[0].tolist(), "B": prc[1].tolist(), "visible": prc[2].tolist()}
+                rb["intent"] = "auto"
+                if "strict_auto" in out:
+                    rb["strict_auto"] = out["strict_auto"]
+                return rb
     # куб: та же форма (с тем же срезом), но равные рёбра; начало — от найденной модели
     spec_c = Spec(True, spec.cuts)
-    Fc = Fit(D, spec_c)
-    xc0 = x.copy()
-    xc, cost_c = Fc.run(xc0, stages=(None,))
+    xc, cost_c = fit_cube(D, x, spec_c)
     anchor_info = None
     if anchors:
         # опорные рёбра: сначала — согласованы ли они сами; затем весь рисунок — относительно них

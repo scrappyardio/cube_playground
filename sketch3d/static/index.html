@@ -124,6 +124,13 @@
     <button id="jClose" class="go">Закрыть</button></div>
   <div id="jBody"></div>
 </div></div>
+<div class="modal" id="m3d" hidden><div class="card">
+  <div style="display:flex;align-items:center;gap:8px"><h2 style="margin:0;flex:1">Предмет в 3D</h2>
+    <button id="v3Reset" title="Вид той камеры, с которой нарисован рисунок">Как на рисунке</button>
+    <button id="v3Close" class="go">Закрыть</button></div>
+  <canvas id="v3" width="1000" height="640" style="width:100%;height:auto;background:#fafbfc;border-radius:8px;margin-top:8px;cursor:grab;touch-action:none"></canvas>
+  <p class="small" id="v3Info"></p>
+</div></div>
 <main id="main">
   <section class="card" id="refCard">
     <h2>Референс</h2>
@@ -175,7 +182,7 @@
       <div class="ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" fill="none" stroke="#eceff2" stroke-width="3.2"/><circle id="scoreArc" cx="18" cy="18" r="15.5" fill="none" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="0 100" pathLength="100"/></svg><b id="scoreNum"></b></div>
       <div style="flex:1;min-width:0"><h3 id="scoreGrade"></h3><p id="scoreSum"></p><div id="scoreParts"></div></div>
     </div>
-    <div class="jrow" id="jrow" hidden><button id="toJournal" class="go" title="Сохранить рисунок и разбор в журнал">В журнал</button></div>
+    <div class="jrow" id="jrow" hidden><button id="toJournal" class="go" title="Сохранить рисунок и разбор в журнал">В журнал</button><button id="view3d" title="Восстановленный предмет в 3D: покрути его мышью (клавиша 3)">3D-вид</button></div>
     <ul class="good" id="good" hidden></ul>
     <h2>Что поправить</h2>
     <ul class="issues" id="issues"><li data-sev="0"><h3>Вставь рисунок</h3><p>Разбор займёт от 10 секунд до 1–2 минут (у срезанных форм и листов с несколькими предметами — дольше).</p></li></ul>
@@ -288,6 +295,7 @@
     $("scoreParts").innerHTML = sc.parts.map((p) => `<div class="part"><span>${esc(p.name)}</span><span>${p.val}</span></div><div class="sbar"><i style="width:${p.val}%;background:${scColor(p.val)}"></i></div>`).join("");
     $("good").innerHTML = sc.good.map((g) => `<li class="${g.ok ? "y" : "n"}"${g.axis !== undefined ? ` style="color:${sc.axis_colors[g.axis]}"` : ""}>${esc(g.text)}</li>`).join("");
     $("toJournal").disabled = false; $("toJournal").textContent = "В журнал";
+    $("view3d").hidden = !obj3d();
   }
   function list() {
     const ul = $("issues");
@@ -543,11 +551,12 @@
   $("edit").onclick = () => startDrawing();
   $("check").onclick = () => { S.useAnchors = false; analyze(); };
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("jModal").hidden) return ($("jModal").hidden = true);
-    if (!$("jModal").hidden || e.target.closest("input, textarea")) return;
+    if (e.key === "Escape" && (!$("jModal").hidden || !$("m3d").hidden)) return ($("jModal").hidden = $("m3d").hidden = true);
+    if (!$("jModal").hidden || !$("m3d").hidden || e.target.closest("input, textarea")) return;
     const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
     // слои разбора: T — лучи, H — горизонт, пробел — «как надо»
     if (S.res && !(S.mode === "draw" && S.editing) && !mod) {
+      if (k === "3") return $("view3d").click();
       if (k === "t" || k === "h") { const l = k === "t" ? "rays" : "horizon"; S.layers[l] = !S.layers[l]; save(); ui(); draw(); return; }
       if (e.key === " ") { e.preventDefault(); const i = (S.list || []).findIndex((x) => x.kind === "fix_all"); if (i >= 0) { S.sel = S.sel === i ? null : i; draw(); list(); } return; }
     }
@@ -638,6 +647,75 @@
     r.onload = async () => { try { const d = JSON.parse(r.result); await jCall("/journal/import", { entries: Array.isArray(d) ? d : d.entries || [] }); jRender(); } catch (er) { alert("Не удалось прочитать файл: " + er.message); } };
     r.readAsText(f); e.target.value = "";
   };
+  // 3D-вид восстановленного предмета: рёбра в его координатах, камера рисунка — точкой; тянуть — поворот
+  const V3 = { yaw: 0.6, pitch: 0.35, zoom: 1, asDrawn: true };
+  const mv = (M, v) => [M[0][0] * v[0] + M[0][1] * v[1] + M[0][2] * v[2], M[1][0] * v[0] + M[1][1] * v[1] + M[1][2] * v[2], M[2][0] * v[0] + M[2][1] * v[1] + M[2][2] * v[2]];
+  const tr = (M) => [[M[0][0], M[1][0], M[2][0]], [M[0][1], M[1][1], M[2][1]], [M[0][2], M[1][2], M[2][2]]];
+  function obj3d() { const r = S.res && S.res.result; const o = r && (r.objects ? r.objects[0] : r); return o && o.edges3d && o.R ? o : null; }
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = (a) => { const n = Math.hypot(...a) || 1; return a.map((v) => v / n); };
+  // «верх» предмета: его ось, которая на рисунке ближе всего к вертикали (и смотрит вверх по картинке)
+  function frame3d(o) {
+    const R = o.R, k = [0, 1, 2].reduce((a, j) => (Math.abs(R[1][j]) > Math.abs(R[1][a]) ? j : a), 0);
+    const u = [0, 0, 0]; u[k] = R[1][k] > 0 ? -1 : 1;
+    const h1 = unit(cross(u, Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1])), h2 = cross(u, h1);
+    return { u, h1, h2 };
+  }
+  function render3d() {
+    const o = obj3d(), cv = $("v3"), x = cv.getContext("2d"), W = cv.width, H = cv.height;
+    x.fillStyle = "#fafbfc"; x.fillRect(0, 0, W, H);
+    if (!o) return;
+    const R = o.R, eye0 = mv(tr(R), o.t).map((v) => -v);  // камера рисунка в координатах предмета
+    const ext = Math.max(...o.edges3d.flat().map((p) => Math.hypot(...p)));
+    const { u, h1, h2 } = frame3d(o);
+    let Rv, eye, f;
+    if (V3.asDrawn) {
+      Rv = R; eye = eye0; f = o.f * Math.min(W / o.image[0], H / o.image[1]) * 0.9 * V3.zoom;
+    } else {
+      const cp = Math.cos(V3.pitch), dir = [0, 1, 2].map((i) => cp * (Math.cos(V3.yaw) * h1[i] + Math.sin(V3.yaw) * h2[i]) + Math.sin(V3.pitch) * u[i]);
+      eye = dir.map((v) => (v * 5 * ext) / V3.zoom);
+      const z = dir.map((v) => -v), down = unit(z.map((v, i) => dot(u, z) * v - u[i])), xr = cross(down, z);
+      Rv = [xr, down, z]; f = 1.1 * Math.min(W, H);
+    }
+    const P = (X) => { const c = mv(Rv, [X[0] - eye[0], X[1] - eye[1], X[2] - eye[2]]); return c[2] > 1e-6 ? [W / 2 + (f * c[0]) / c[2], H / 2 + (f * c[1]) / c[2]] : null; };
+    const line = (a, b, col, w, dash) => { const pa = P(a), pb = P(b); if (!pa || !pb) return; x.strokeStyle = col; x.lineWidth = w; x.setLineDash(dash || []); x.beginPath(); x.moveTo(pa[0], pa[1]); x.lineTo(pb[0], pb[1]); x.stroke(); x.setLineDash([]); };
+    // пол: сетка под предметом
+    const floor = Math.min(...o.edges3d.flat().map((p) => dot(p, u)));
+    const at = (a, b) => [0, 1, 2].map((i) => u[i] * floor + h1[i] * a + h2[i] * b);
+    for (let i = -4; i <= 4; i++) { line(at(i * ext / 2, -2 * ext), at(i * ext / 2, 2 * ext), "#e3e7ec", 1); line(at(-2 * ext, i * ext / 2), at(2 * ext, i * ext / 2), "#e3e7ec", 1); }
+    const cols = (S.res.score && S.res.score.axis_colors) || ["#d9772b", "#3b6fd6", "#c0479a"];
+    x.lineCap = "round";
+    for (const [a, b] of o.edges3d) {
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]].map(Math.abs), j = d.indexOf(Math.max(...d)), L = Math.hypot(...d);
+      line(a, b, d[j] > 0.97 * L ? cols[j] : "#6b7280", 3);
+    }
+    if (!V3.asDrawn) {
+      // откуда смотрел рисующий: точка и луч к предмету
+      line(eye0, [0, 0, 0], "#2b6fd6", 1.5, [6, 5]);
+      const pe = P(eye0);
+      if (pe) { x.fillStyle = "#2b6fd6"; x.beginPath(); x.arc(pe[0], pe[1], 6, 0, 2 * Math.PI); x.fill(); x.font = "14px system-ui"; x.fillText("твой взгляд", pe[0] + 9, pe[1] - 8); }
+    }
+    const d = o.dims, mn = Math.min(...d);
+    const fov = (2 * Math.atan(o.image[0] / 2 / o.f) * 180) / Math.PI;
+    $("v3Info").textContent = `Рёбра ${d.map((v) => (v / mn).toFixed(2).replace(".", ",")).join(" : ")} · угол обзора камеры ${Math.round(fov)}° · до предмета ${(Math.hypot(...eye0) / Math.cbrt(d[0] * d[1] * d[2])).toFixed(1).replace(".", ",")} его размера. Тяни мышью — повернуть, колесо — ближе / дальше.`;
+  }
+  $("view3d").onclick = () => { if (!obj3d()) return status("3D-вид — для одной коробки или куба."); V3.asDrawn = true; V3.zoom = 1; $("m3d").hidden = false; render3d(); };
+  $("v3Close").onclick = () => ($("m3d").hidden = true);
+  $("v3Reset").onclick = () => { V3.asDrawn = true; V3.zoom = 1; render3d(); };
+  (() => {
+    const cv = $("v3"); let drag = null;
+    cv.onpointerdown = (e) => { cv.setPointerCapture(e.pointerId); drag = [e.clientX, e.clientY]; cv.style.cursor = "grabbing";
+      if (V3.asDrawn) {
+        // начать поворот с того же направления, откуда смотрела камера рисунка
+        const o = obj3d();
+        if (o) { const { u, h1, h2 } = frame3d(o), e0 = unit(mv(tr(o.R), o.t).map((v) => -v)); V3.pitch = Math.asin(Math.max(-1, Math.min(1, dot(e0, u)))); V3.yaw = Math.atan2(dot(e0, h2), dot(e0, h1)); }
+        V3.asDrawn = false; V3.zoom = 1;
+      } };
+    cv.onpointermove = (e) => { if (!drag) return; V3.yaw += (e.clientX - drag[0]) * 0.01; V3.pitch = Math.max(-1.4, Math.min(1.4, V3.pitch + (e.clientY - drag[1]) * 0.01)); drag = [e.clientX, e.clientY]; render3d(); };
+    cv.onpointerup = () => { drag = null; cv.style.cursor = "grab"; };
+    cv.onwheel = (e) => { e.preventDefault(); V3.zoom = Math.max(0.3, Math.min(4, V3.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); render3d(); };
+  })();
   // управление
   $("slotRef").onclick = () => { S.slot = "ref"; ui(); status("Следующая картинка (⌘V) станет референсом."); };
   $("slotDrw").onclick = () => { S.slot = "drw"; ui(); status("Следующая картинка (⌘V) станет твоим рисунком."); };
