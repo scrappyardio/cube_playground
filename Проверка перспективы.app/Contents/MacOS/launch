@@ -12,7 +12,9 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PAT
 notify() { osascript -e "display notification \"$1\" with title \"Проверка перспективы\"" >/dev/null 2>&1 || echo "$1"; }
 fail() {
   local msg="${1//\"/}"; msg="${msg//\\/}"
-  osascript -e "display alert \"Проверка перспективы не запустилась\" message \"$msg\" as critical" >/dev/null 2>&1 || echo "$msg" >&2
+  local btn
+  btn="$(osascript -e "display alert \"Проверка перспективы не запустилась\" message \"$msg\" as critical buttons {\"Показать журнал\", \"OK\"} default button \"OK\"" 2>/dev/null)" || echo "$msg" >&2
+  case "$btn" in *"Показать журнал"*) [ -f "$LOG" ] && open -e "$LOG" ;; esac
   exit 1
 }
 alive() { curl -s -m 2 "$URL/ping" 2>/dev/null | grep -q sketch3d; }
