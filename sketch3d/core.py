@@ -52,6 +52,7 @@ class Drawing:
 
 
 DASH_MAX = float(os.environ.get("SK_DASH_MAX", "0.06"))
+FRONTAL_STARTS = os.environ.get("SK_FRONTAL", "1") == "1"  # начала для фронтального вида (frontal_frames)
 
 
 def join_dashes(lines: list, size: float) -> list:
@@ -841,10 +842,51 @@ def frame_start(D: Drawing, R, f, p):
     return x
 
 
+def frontal_frames(D: Drawing) -> list:
+    """Начала для фронтального вида (грань к зрителю, одноточечная перспектива): горизонтальные и вертикальные рёбра
+    параллельны (их точки схода в бесконечности), остальные сходятся в одну точку — она же центр взгляда. Тройки
+    направлений по точкам схода такой вид находят плохо (две точки — в бесконечности), и подгонка застревает в
+    «тонкой коробке» по внешнему прямоугольнику. Поворот — по средним горизонтали и вертикали, ось вглубь — на точку
+    схода остальных линий; центр взгляда — в ней и на полпути к ней от середины рисунка, три объектива."""
+    L = [l for l in D.lines if l["len"] >= 0.04 * D.size]
+    if len(L) < 6:
+        return []
+    ang = np.array([np.degrees(np.arctan2(l["d"][1], l["d"][0])) % 180 for l in L])
+    w = np.array([l["len"] for l in L])
+    hz = (ang < 12) | (ang > 168)
+    vt = np.abs(ang - 90) < 12
+    rest = ~(hz | vt)
+    if hz.sum() < 2 or vt.sum() < 2 or rest.sum() < 2:
+        return []
+    segs = np.array([np.r_[l["a"], l["b"]] for l, m in zip(L, rest) if m], float)
+    v = vp_fit(segs, w[rest])
+    if abs(v[2]) < 1e-9:
+        return []
+    vp = v[:2] / v[2]
+    if np.linalg.norm(vp - D.center) > 3 * D.size:
+        return []
+    # горизонталь — средний (по длине) наклон почти горизонтальных линий
+    h = np.radians(np.average(np.where(ang[hz] > 90, ang[hz] - 180, ang[hz]), weights=w[hz]))
+    out = []
+    for pp in (vp, (vp + D.center) / 2):
+        for fm in (1.2, 2.0, 3.5):
+            f = fm * D.size
+            z = np.r_[(vp - pp) / f, 1.0]
+            z /= np.linalg.norm(z)
+            hx = np.r_[np.cos(h), np.sin(h), 0.0]
+            x = hx - (hx @ z) * z
+            x /= np.linalg.norm(x)
+            y = np.cross(z, x)
+            out.append((np.column_stack([x, y, z]), f, pp.copy()))
+    return out
+
+
 def starts(D: Drawing):
     """Начала: тройки направлений, которым подчиняется больше всего линий (устойчиво к линиям среза), затем
     три направления по всем линиям при трёх фокусах и с поворотами на ±15°, и все тройки из четырёх."""
     out = [frame_start(D, R, f, p) for _, R, f, p in frames(D)]
+    if FRONTAL_STARTS:
+        out += [frame_start(D, R, f, p) for R, f, p in frontal_frames(D)]
     triples = []
     f3 = fit_k(D.lines, 3)
     if f3:
