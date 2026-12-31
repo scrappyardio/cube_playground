@@ -85,6 +85,9 @@
   .sample.big canvas, .sample.big img { cursor:zoom-out }
   .sample .srow { display:flex; gap:4px; align-items:center; margin-top:6px }
   .sample .srow input { width:80px; font:inherit; padding:4px 6px; border:1px solid var(--line); border-radius:6px }
+  .livebar { display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:8px; font-size:13px; align-items:center }
+  .livebar[hidden], .pad .hint[hidden] { display:none }
+  .livebar b { font-weight:600 } .livebar .lw { color:var(--warn) } .livebar .lb { color:var(--bad) } .livebar .lg { color:var(--ok) }
   .pad { position:relative; width:100% }
   .pad canvas { display:block; width:100%; height:auto; background:#fff; border-radius:8px; touch-action:none; cursor:crosshair }
   .pad .hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; max-width:none; padding:0 22%; text-align:center }
@@ -181,9 +184,11 @@
         <button id="example" title="Куб с ошибкой — посмотреть, как выглядит разбор">Пример</button>
         <button id="savePng" title="Скачать рисунок с листа картинкой (PNG)">PNG</button>
       </div>
+      <button id="liveBtn" aria-pressed="true" title="Проверка на лету (V): линии красятся по направлениям, сходятся ли они в свою точку схода — сразу, пока рисуешь">На лету</button>
       <button id="edit" title="Вернуться к рисунку и дорисовать">Дорисовать</button>
       <button id="check" class="go" title="Разобрать рисунок (Enter)">Разобрать</button>
     </div>
+    <div class="livebar" id="liveBar" hidden></div>
     <div class="chips">
       <button class="chip" data-l="axes" aria-pressed="true" title="Рёбра в цвет своего направления: оранжевые, синие, розовые. Рёбра одного цвета должны сходиться в одну точку схода">Направления рёбер</button>
       <button class="chip" data-l="rays" aria-pressed="false" title="Рёбра продлены до своих точек схода (T)">Лучи к точкам схода</button>
@@ -216,7 +221,7 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false, journal: [], mode: "image", strokes: [], tool: "pen", hist: [], fut: [], under: null, editing: false };
+  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false, journal: [], live: localStorage.getItem("sketch3d.live") !== "0", mode: "image", strokes: [], tool: "pen", hist: [], fut: [], under: null, editing: false };
   try { const c = JSON.parse(localStorage.getItem("sketch3d.ui") || "{}"); S.intent = ["auto", "cube", "box", "cut", "boxes", "vps"].includes(c.intent) ? c.intent : c.cube ? "cube" : "auto"; S.strict = ["auto", "clean", "sketch", "rough"].includes(c.strict) ? c.strict : "auto"; Object.assign(S.layers, c.layers || {}); } catch {}
   if (S.layers.axes === undefined) S.layers.axes = true;
   const save = () => { try { localStorage.setItem("sketch3d.ui", JSON.stringify({ intent: S.intent, strict: S.strict, layers: S.layers })); } catch {} };
@@ -241,6 +246,8 @@
     $("underOff").hidden = !S.under;
     $("example").disabled = S.busy;
     $("savePng").disabled = !S.strokes.length;
+    $("liveBtn").setAttribute("aria-pressed", S.live);
+    if (!(drawing && S.editing)) $("liveBar").hidden = true;
     $("edit").hidden = S.editing;
     $("check").disabled = !S.strokes.length || S.busy;
     $("again").disabled = !(S.drw || (drawing && S.strokes.length)) || S.busy;
@@ -436,7 +443,7 @@
   // рисование прямо на странице: штрихи в координатах листа PAD, пунктир — невидимые рёбра
   const PAD = { w: 1200, h: 900, lw: 3, eraser: 16 };
   let underImg = null;
-  function paint(ctx, list, under) {
+  function paint(ctx, list, under, colors) {
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, PAD.w, PAD.h);
     if (under) {
       // подложка — вписана в лист, бледно; в разбор не попадает
@@ -444,14 +451,99 @@
       ctx.globalAlpha = 0.35; ctx.drawImage(under, (PAD.w - w) / 2, (PAD.h - h) / 2, w, h); ctx.globalAlpha = 1;
     }
     ctx.strokeStyle = "#111"; ctx.lineWidth = PAD.lw; ctx.lineCap = "round"; ctx.lineJoin = "round";
-    for (const st of list) {
+    list.forEach((st, k) => {
+      if (colors) ctx.strokeStyle = colors[k] || "#111";
       ctx.setLineDash(st.dash ? [14, 11] : []);
       ctx.beginPath();
       st.pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       if (st.pts.length === 1) ctx.lineTo(st.pts[0][0] + 0.1, st.pts[0][1]);
       ctx.stroke();
-    }
+    });
     ctx.setLineDash([]);
+  }
+  // ---------- проверка на лету: три направления, их точки схода и разброс — сразу, на странице ----------
+  const LIVE_COL = ["#d9772b", "#3b6fd6", "#c0479a"], LIVE_NAME = ["Оранжевые", "Синие", "Розовые"];
+  function liveAnalyze(strokes) {
+    const sc = 1 / PAD.w, cx = PAD.w / 2, cy = PAD.h / 2, segs = [];
+    strokes.forEach((st, i) => {
+      const P = st.pts.length < 3 ? dense(st.pts) : st.pts;
+      if (P.length < 2) return;
+      let mx = 0, my = 0; for (const [x, y] of P) (mx += x), (my += y); mx /= P.length; my /= P.length;
+      let sxx = 0, sxy = 0, syy = 0; for (const [x, y] of P) (sxx += (x - mx) ** 2), (sxy += (x - mx) * (y - my)), (syy += (y - my) ** 2);
+      const th = 0.5 * Math.atan2(2 * sxy, sxx - syy), dx = Math.cos(th), dy = Math.sin(th);
+      let t0 = Infinity, t1 = -Infinity, r2 = 0;
+      for (const [x, y] of P) { const t = (x - mx) * dx + (y - my) * dy; t0 = Math.min(t0, t); t1 = Math.max(t1, t); r2 += ((x - mx) * -dy + (y - my) * dx) ** 2; }
+      const L = t1 - t0, rms = Math.sqrt(r2 / P.length);
+      if (L < 40 || rms > 0.04 * L) return;  // короткие и кривые штрихи не проверяются
+      const a = [(mx + dx * t0 - cx) * sc, (my + dy * t0 - cy) * sc], b = [(mx + dx * t1 - cx) * sc, (my + dy * t1 - cy) * sc];
+      const l = cross([a[0], a[1], 1], [b[0], b[1], 1]), n = Math.hypot(l[0], l[1]) || 1;
+      segs.push({ i, a, b, m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], d: [dx, dy], L: L * sc, l: l.map((v) => v / n) });
+    });
+    // поворот отрезка от направления на точку схода v (однородную), градусы
+    const ang = (g, v) => { const u = [v[0] - g.m[0] * v[2], v[1] - g.m[1] * v[2]], nu = Math.hypot(u[0], u[1]); return nu < 1e-12 ? 90 : (Math.asin(Math.min(1, Math.abs(g.d[0] * u[1] - g.d[1] * u[0]) / nu)) * 180) / Math.PI; };
+    // точка схода группы: наименьший собственный вектор Σ w·l·lᵀ (Якоби для 3×3)
+    const vpOf = (G) => {
+      const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+      for (const g of G) for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) M[r][c] += g.L * g.l[r] * g.l[c];
+      let V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+      for (let it = 0; it < 30; it++) for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+        if (Math.abs(M[p][q]) < 1e-15) continue;
+        const t = 0.5 * Math.atan2(2 * M[p][q], M[q][q] - M[p][p]), c = Math.cos(t), s_ = Math.sin(t);
+        for (let k = 0; k < 3; k++) { const a = M[k][p], b = M[k][q]; M[k][p] = c * a - s_ * b; M[k][q] = s_ * a + c * b; }
+        for (let k = 0; k < 3; k++) { const a = M[p][k], b = M[q][k]; M[p][k] = c * a - s_ * b; M[q][k] = s_ * a + c * b; }
+        for (let k = 0; k < 3; k++) { const a = V[k][p], b = V[k][q]; V[k][p] = c * a - s_ * b; V[k][q] = s_ * a + c * b; }
+      }
+      const j = [0, 1, 2].reduce((a, k) => (M[k][k] < M[a][a] ? k : a), 0);
+      return [V[0][j], V[1][j], V[2][j]];
+    };
+    let rest = segs.slice();
+    const fams = [];
+    for (let f = 0; f < 3 && rest.length >= 2; f++) {
+      let best = null;
+      for (let x = 0; x < rest.length; x++) for (let y = x + 1; y < rest.length; y++) {
+        const v = cross(rest[x].l, rest[y].l);
+        if (Math.hypot(...v) < 1e-12) continue;
+        const inl = rest.filter((g) => ang(g, v) < 2.5), w = inl.reduce((s2, g) => s2 + g.L, 0);
+        if (inl.length >= 2 && (!best || w > best.w)) best = { inl, w };
+      }
+      if (!best) break;
+      fams.push({ core: best.inl, vp: vpOf(best.inl) });
+      rest = rest.filter((g) => !best.inl.includes(g));
+    }
+    // каждая линия — к направлению, в чью точку схода идёт точнее всего (до 12°): так неверное ребро попадает в своё
+    // направление и видно, на сколько оно мимо
+    const memb = fams.map(() => []), free = [];
+    for (const g of segs) {
+      const da = fams.map((F) => ang(g, F.vp)), j = da.indexOf(Math.min(...da));
+      if (j >= 0 && da[j] < 12) memb[j].push({ g, deg: da[j] }); else free.push(g.i);
+    }
+    // цвет: самое вертикальное направление — розовое, остальные по наклону — оранжевое и синее
+    const meanAng = memb.map((M) => { let sx = 0, sy = 0; for (const { g } of M) { const t = 2 * Math.atan2(g.d[1], g.d[0]); sx += g.L * Math.cos(t); sy += g.L * Math.sin(t); } return ((Math.atan2(sy, sx) / 2) * 180) / Math.PI; });
+    const order = memb.map((_, j) => j).filter((j) => memb[j].length >= 2);
+    const vert = order.reduce((a, j) => (a < 0 || Math.abs(Math.abs(meanAng[j]) - 90) < Math.abs(Math.abs(meanAng[a]) - 90) ? j : a), -1);
+    const others = order.filter((j) => j !== vert).sort((x, y) => meanAng[x] - meanAng[y]);
+    const colorOf = {}; others.forEach((j, k) => (colorOf[j] = k)); if (vert >= 0 && order.length === 3) colorOf[vert] = 2; else if (vert >= 0) colorOf[vert] = others.length;
+    return order.map((j) => {
+      const M = memb[j], W = M.reduce((s2, x) => s2 + x.g.L, 0), spread = Math.sqrt(M.reduce((s2, x) => s2 + x.g.L * x.deg * x.deg, 0) / W);
+      const worst = M.reduce((a, x) => (!a || x.deg > a.deg ? x : a), null);
+      const v = fams[j].vp, vp = Math.abs(v[2]) > 1e-9 ? [v[0] / v[2] / sc + cx, v[1] / v[2] / sc + cy] : null;
+      return { color: colorOf[j], lines: M.map((x) => x.g.i), spread, worst: worst && worst.deg > 3 ? { i: worst.g.i, deg: worst.deg } : null, vp };
+    }).concat([{ free }]);
+  }
+  let liveRes = null;
+  function liveUpdate() {
+    const bar = $("liveBar");
+    if (!S.live || S.mode !== "draw" || !S.editing || !S.strokes.length) { liveRes = null; bar.hidden = true; return; }
+    const R = liveAnalyze(S.strokes), fams = R.filter((F) => F.lines);
+    liveRes = R;
+    const fmt = (v) => v.toFixed(1).replace(".", ",");
+    let html = fams.sort((a, b) => a.color - b.color).map((F) => {
+      const cls = F.worst ? (F.worst.deg > 6 ? "lb" : "lw") : "lg";
+      return `<span><b style="color:${LIVE_COL[F.color]}">${LIVE_NAME[F.color]}</b> ${F.lines.length}: <span class="${cls}">${F.worst ? `одна уходит на ${fmt(F.worst.deg)}°` : `сходятся (${fmt(F.spread)}°) ✓`}</span></span>`;
+    }).join("");
+    if (fams.length < 3) html += `<span class="small">${fams.length ? "Ещё направление: " : ""}нужно хотя бы по два ребра каждого из трёх направлений</span>`;
+    else if (fams.every((F) => !F.worst)) html += `<span class="lg">Все три направления сходятся — можно разбирать (Enter)</span>`;
+    bar.innerHTML = html; bar.hidden = false;
   }
   // точки штриха через каждые 3 px (для ластика и сглаживания)
   function dense(pts) {
@@ -506,16 +598,34 @@
     const slot = $("drwSlot");
     slot.innerHTML = `<div class="pad"><canvas id="pad" width="${PAD.w}" height="${PAD.h}" aria-label="Лист для рисования"></canvas><div class="hint" id="padHint">Рисуй куб мышью или пером: рёбра — прямыми штрихами («Прямая» или Shift), невидимые — «Невидимое» (или не рисуй их). Ластик — E. Потом «Разобрать» или Enter.</div></div>`;
     const cv = $("pad"), ctx = cv.getContext("2d");
-    let hover = null;
+    let hover = null, cur = null, erasing = false;
     const redraw = () => {
-      paint(ctx, S.strokes, underImg);
+      if (!cur && !erasing) liveUpdate();
+      let colors = null;
+      if (liveRes) {
+        colors = S.strokes.map(() => "#9aa1ab");
+        for (const F of liveRes) if (F.lines) { F.lines.forEach((i) => (colors[i] = LIVE_COL[F.color])); if (F.worst) colors[F.worst.i] = "#d23c3c"; }
+        if (cur) colors[S.strokes.length - 1] = "#111";
+      }
+      paint(ctx, S.strokes, underImg, colors);
+      if (liveRes) for (const F of liveRes) if (F.worst) {
+        // угол у линии, которая уходит мимо своей точки схода
+        const P = S.strokes[F.worst.i].pts, m = P[Math.floor(P.length / 2)] || P[0], q = P.length > 1 ? P[P.length - 1] : m;
+        const dx = q[0] - P[0][0], dy = q[1] - P[0][1], L = Math.hypot(dx, dy) || 1;
+        ctx.font = "600 22px -apple-system, system-ui, sans-serif"; ctx.lineWidth = 5; ctx.strokeStyle = "#fff"; ctx.fillStyle = "#d23c3c";
+        const tx = m[0] + (dy / L) * 22, ty = m[1] - (dx / L) * 22, t = `${F.worst.deg.toFixed(0)}°`;
+        ctx.strokeText(t, tx, ty); ctx.fillText(t, tx, ty);
+      }
+      if (liveRes) for (const F of liveRes) if (F.vp && F.vp[0] > -40 && F.vp[0] < PAD.w + 40 && F.vp[1] > -40 && F.vp[1] < PAD.h + 40) {
+        // точка схода направления, если она на листе
+        ctx.fillStyle = LIVE_COL[F.color]; ctx.globalAlpha = 0.8; ctx.beginPath(); ctx.arc(F.vp[0], F.vp[1], 7, 0, 2 * Math.PI); ctx.fill(); ctx.globalAlpha = 1;
+      }
       $("padHint").hidden = S.strokes.length > 0 || !!underImg;
       if (S.tool === "eraser" && hover) { ctx.strokeStyle = "#d23c3c"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(hover[0], hover[1], PAD.eraser, 0, 2 * Math.PI); ctx.stroke(); }
     };
     S.redrawPad = redraw;
     cv.style.cursor = S.tool === "eraser" ? "none" : "crosshair";
     const at = (e) => { const r = cv.getBoundingClientRect(); return [Math.round(((e.clientX - r.left) / r.width) * PAD.w * 10) / 10, Math.round(((e.clientY - r.top) / r.height) * PAD.h * 10) / 10]; };
-    let cur = null, erasing = false;
     cv.onpointerdown = (e) => {
       if (e.button > 0 || S.busy) return;
       cv.setPointerCapture(e.pointerId);
@@ -536,12 +646,12 @@
     };
     cv.onpointerleave = () => { hover = null; if (S.tool === "eraser") redraw(); };
     cv.onpointerup = cv.onpointercancel = () => {
-      if (erasing) { erasing = false; saveStrokes(); ui(); return; }
+      if (erasing) { erasing = false; saveStrokes(); ui(); redraw(); return; }
       if (!cur) return;
       // щелчок без движения прямой не рисует
       if (cur.straight && cur.pts.length < 2) S.strokes.pop();
       delete cur.straight;
-      cur = null; saveStrokes(); ui();
+      cur = null; saveStrokes(); ui(); redraw();
     };
     redraw();
   }
@@ -584,6 +694,7 @@
   $("underOff").onclick = () => setUnder(null);
   $("example").onclick = () => { if (S.mode !== "draw" || !S.editing) startDrawing(); remember(); S.strokes = exampleStrokes(); saveStrokes(); draw(); analyze(); };
   $("edit").onclick = () => startDrawing();
+  $("liveBtn").onclick = () => { S.live = !S.live; localStorage.setItem("sketch3d.live", S.live ? "1" : "0"); ui(); S.redrawPad && S.redrawPad(); liveUpdate(); };
   $("savePng").onclick = () => {
     const a = document.createElement("a");
     a.href = exportPad(); a.download = `куб-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.png`; a.click();
@@ -603,6 +714,7 @@
     if (S.mode !== "draw" || !S.editing || S.busy) return;
     if (mod && (k === "z" || k === "y")) { e.preventDefault(); (k === "y" || e.shiftKey ? redo : undo)(); }
     else if (!mod && { b: 1, l: 1, d: 1, e: 1 }[k]) setTool({ b: "pen", l: "line", d: "dash", e: "eraser" }[k]);
+    else if (!mod && k === "v") $("liveBtn").click();
     else if (e.key === "Enter" && S.strokes.length) { e.preventDefault(); $("check").click(); }
   });
   // журнал: хранится у приложения (файлом на компьютере), страница только показывает

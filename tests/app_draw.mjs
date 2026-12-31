@@ -43,9 +43,12 @@ try {
   await pg.evaluate(() => document.querySelector('[data-intent="cube"]').click());
   ok(!!(await pg.$("#pad")), "«Рисовать здесь» открывает лист");
   ok(await pg.$eval("#refCard", (e) => getComputedStyle(e).display === "none"), "без референса лист на всю ширину");
-  const box = await (await pg.$("#pad")).boundingBox();
+  let box = await (await pg.$("#pad")).boundingBox();
   const page = ([x, y]) => [box.x + (x / 1200) * box.width, box.y + (y / 900) * box.height];
   const drawEdges = async (E) => {
+    // страница могла прокрутиться (нажатия кнопок) — где лист сейчас
+    await pg.$eval("#pad", (e) => e.scrollIntoView({ block: "center" }));
+    box = await (await pg.$("#pad")).boundingBox();
     for (const e of E) {
       await pg.keyboard.press(e.hidden ? "d" : "b");
       const a = page(e.a), c = page(e.b);
@@ -58,6 +61,7 @@ try {
   await drawEdges(cube());
   const strokes = () => pg.evaluate(() => JSON.parse(localStorage.getItem("sketch3d.strokes") || "[]").length);
   ok((await strokes()) === 12, "12 штрихов на листе");
+  ok(/Все три направления сходятся/.test(await pg.textContent("#liveBar")), "на лету: три направления сходятся");
   await pg.keyboard.press("Enter");
   await pg.waitForFunction(() => /ошиб/.test(document.getElementById("status").textContent), null, { timeout: 300000 });
   const st = await pg.textContent("#status"), titles = await pg.$$eval("#issues h3", (x) => x.map((e) => e.textContent));
@@ -97,7 +101,8 @@ try {
   await pg.click("#wipe");
   ok((await strokes()) === 0 && (await pg.$eval("#check", (e) => e.disabled)), "«Стереть всё» очищает лист");
   // инструменты: прямая, ластик, отменить / вернуть
-  const drag = async (p0, p1, n = 12) => { const a = page(p0), c = page(p1); await pg.mouse.move(a[0], a[1]); await pg.mouse.down(); for (let t = 1; t <= n; t++) await pg.mouse.move(a[0] + ((c[0] - a[0]) * t) / n, a[1] + ((c[1] - a[1]) * t) / n + (t % 2 ? 3 : -3)); await pg.mouse.up(); };
+  const drag = async (p0, p1, n = 12) => {
+    await pg.$eval("#pad", (e) => e.scrollIntoView({ block: "center" })); box = await (await pg.$("#pad")).boundingBox(); const a = page(p0), c = page(p1); await pg.mouse.move(a[0], a[1]); await pg.mouse.down(); for (let t = 1; t <= n; t++) await pg.mouse.move(a[0] + ((c[0] - a[0]) * t) / n, a[1] + ((c[1] - a[1]) * t) / n + (t % 2 ? 3 : -3)); await pg.mouse.up(); };
   const strokeList = () => pg.evaluate(() => JSON.parse(localStorage.getItem("sketch3d.strokes") || "[]"));
   await pg.keyboard.press("l");
   await drag([200, 300], [800, 300]);
@@ -123,6 +128,7 @@ try {
   const moved = [top[0] + 45, top[1] + 10];
   const shift = (p) => (p[0] === top[0] && p[1] === top[1] ? moved : p);
   await drawEdges(E.map((e) => ({ ...e, a: shift(e.a), b: shift(e.b) })));
+  ok(/уходит на \d/.test(await pg.textContent("#liveBar")), `на лету: сдвинутый угол виден сразу (${(await pg.textContent("#liveBar")).replace(/\s+/g, " ").slice(0, 90)})`);
   await pg.click('[data-intent="cube"]'); // «Куб»: иначе сдвинутый угол можно принять за срезанное ребро
   await pg.waitForFunction(() => /ошиб/.test(document.getElementById("status").textContent), null, { timeout: 300000 });
   const st2 = await pg.textContent("#status");
