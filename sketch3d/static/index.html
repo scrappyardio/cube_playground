@@ -49,9 +49,48 @@
   .legend i { display:inline-block; width:22px; height:0; border-top:3px solid; margin-top:9px }
   .spin { display:inline-block; width:12px; height:12px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:r 0.8s linear infinite; vertical-align:-2px }
   @keyframes r { to { transform:rotate(360deg) } }
+  .score { display:flex; gap:14px; align-items:center; margin-bottom:10px }
+  .score[hidden], .good[hidden], .jrow[hidden] { display:none }
+  .ring { position:relative; width:92px; height:92px; flex:none }
+  .ring svg { width:92px; height:92px; transform:rotate(-90deg) }
+  .ring b { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:30px }
+  .score h3 { margin:0 0 2px; font-size:18px }
+  .score p { margin:0 0 6px; color:var(--muted); font-size:12.5px }
+  .part { font-size:12px; color:var(--muted); display:flex; justify-content:space-between; margin-top:4px }
+  .sbar { height:5px; background:#eceff2; border-radius:3px; overflow:hidden } .sbar i { display:block; height:100% }
+  ul.good { list-style:none; margin:0 0 10px; padding:0; font-size:13px } ul.good li { padding:2px 0 2px 20px; position:relative }
+  ul.good li::before { position:absolute; left:2px; font-weight:700 } ul.good li.y::before { content:"✓"; color:var(--ok) } ul.good li.n::before { content:"✗"; color:var(--warn) }
+  .jrow { display:flex; gap:6px; margin-bottom:10px }
+  .modal { position:fixed; inset:0; background:rgba(20,24,30,.45); display:flex; align-items:flex-start; justify-content:center; z-index:8; overflow:auto; padding:40px 12px }
+  .modal[hidden] { display:none }
+  .modal .card { width:min(860px,100%) }
+  .jstats { display:flex; gap:18px; flex-wrap:wrap; margin:4px 0 8px; font-size:13px } .jstats b { font-size:20px; display:block }
+  .goal { padding:8px 10px; border-radius:8px; background:#f1f3f6; font-size:13px; margin-bottom:10px } .goal.ok { background:#e5f3ea; color:#1f6b42 }
+  .entry { display:grid; grid-template-columns:160px 64px 1fr auto; gap:12px; align-items:center; border-top:1px solid var(--line); padding:10px 0 }
+  .entry img { width:160px; border-radius:6px; border:1px solid var(--line); background:#fff }
+  .entry .sc { font-size:26px; font-weight:700; text-align:center }
+  .entry .meta { font-size:12.5px; color:var(--muted) } .entry .meta b { color:var(--ink); font-size:14px }
+  .entry .acts { display:flex; flex-direction:column; gap:4px }
+  .entry .verd { display:flex; gap:4px; margin-top:6px; flex-wrap:wrap; align-items:center }
+  .entry .verd button { font-size:12px; padding:3px 8px; border:1px solid var(--line) }
+  .entry .verd button[aria-pressed="true"][data-v="right"] { background:var(--ok); border-color:var(--ok); color:#fff }
+  .entry .verd button[aria-pressed="true"][data-v="wrong"] { background:var(--bad); border-color:var(--bad); color:#fff }
+  .entry .verd input { flex:1; min-width:160px; font:inherit; font-size:12.5px; padding:3px 6px; border:1px solid var(--line); border-radius:6px }
+  .sample { position:fixed; right:20px; bottom:20px; width:300px; background:#fff; border:1px solid var(--line); border-radius:12px; box-shadow:0 8px 28px rgba(20,24,30,.18); z-index:7; padding:8px }
+  .sample.big { width:600px }
+  .sample[hidden], .sample [hidden] { display:none }
+  .sample .shead { display:flex; align-items:center; gap:6px; cursor:move; user-select:none; font-weight:600; font-size:13px; padding:0 2px 6px }
+  .sample .shead span { font-weight:400; color:var(--muted); font-size:12px; flex:1 }
+  .sample canvas, .sample img { display:block; width:100%; height:auto; border-radius:8px; background:#fafbfc; cursor:zoom-in }
+  .sample.big canvas, .sample.big img { cursor:zoom-out }
+  .sample .srow { display:flex; gap:4px; align-items:center; margin-top:6px }
+  .sample .srow input { width:80px; font:inherit; padding:4px 6px; border:1px solid var(--line); border-radius:6px }
+  .livebar { display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:8px; font-size:13px; align-items:center }
+  .livebar[hidden], .pad .hint[hidden] { display:none }
+  .livebar b { font-weight:600 } .livebar .lw { color:var(--warn) } .livebar .lb { color:var(--bad) } .livebar .lg { color:var(--ok) }
   .pad { position:relative; width:100% }
   .pad canvas { display:block; width:100%; height:auto; background:#fff; border-radius:8px; touch-action:none; cursor:crosshair }
-  .pad .hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none }
+  .pad .hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; max-width:none; padding:0 22%; text-align:center }
   .penbar { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; align-items:center }
   .penbar[hidden] { display:none }
   main.nodraw-ref { grid-template-columns: minmax(0,2.6fr) 360px }
@@ -60,7 +99,7 @@
 </style>
 </head>
 <body>
-<header><h1>Проверка перспективы</h1><span>предмет восстанавливается по рисунку; считается на этом компьютере</span><button id="quit" class="quit" title="Выключить приложение. Открыть снова — ярлыком «Проверка перспективы»">Выключить</button></header>
+<header><h1>Проверка перспективы</h1><span>предмет восстанавливается по рисунку; считается на этом компьютере</span><button id="journalBtn" class="quit" style="margin-left:auto" title="Сохранённые рисунки и прогресс">Журнал</button><button id="quit" class="quit" style="margin-left:0" title="Выключить приложение. Открыть снова — ярлыком «Проверка перспективы»">Выключить</button></header>
 <div class="bar">
   <div class="grp" role="group" aria-label="Куда вставить">
     <button id="slotRef" aria-pressed="false" title="Следующая картинка (⌘V) станет референсом">1. Референс</button>
@@ -68,6 +107,7 @@
   </div>
   <div class="grp">
     <button id="drawMode" aria-pressed="false" title="Рисовать куб прямо здесь, мышью или пером — без референса и без Photoshop">Рисовать здесь</button>
+    <button id="smpBtn" aria-pressed="false" title="Окошко с кубом, с которого можно срисовывать (O). Проверяется только твой рисунок, а не сходство с образцом">Образец</button>
     <button id="paste" title="Вставить картинку из буфера в выбранное место (⌘V)">Вставить</button>
     <label class="btn" title="Картинка с диска">Файл…<input id="file" type="file" accept="image/*" hidden></label>
     <label class="btn" title="Выгрузка из Cinema 4D (…_view.json): сравнить рисунок с настоящим предметом">JSON из Cinema 4D…<input id="json" type="file" accept=".json,application/json" hidden></label>
@@ -95,6 +135,28 @@
   <span id="status"></span>
 </div>
 <div class="off" id="off" hidden><div><h2>Приложение выключено</h2><p>Открой его снова ярлыком «Проверка перспективы». Рисунок на листе сохранится.</p></div></div>
+<div class="modal" id="jModal" hidden><div class="card">
+  <div style="display:flex;align-items:center;gap:8px"><h2 style="margin:0;flex:1">Журнал</h2>
+    <button id="jExport" title="Скачать журнал файлом (JSON)">Скачать журнал</button>
+    <label class="btn" title="Добавить записи из скачанного журнала (повторы не дублируются)">Загрузить из файла<input id="jImport" type="file" accept=".json,application/json" hidden></label>
+    <button id="jClose" class="go">Закрыть</button></div>
+  <div id="jBody"></div>
+</div></div>
+<div class="modal" id="m3d" hidden><div class="card">
+  <div style="display:flex;align-items:center;gap:8px"><h2 style="margin:0;flex:1">Предмет в 3D</h2>
+    <button id="v3Reset" title="Вид той камеры, с которой нарисован рисунок">Как на рисунке</button>
+    <button id="v3Close" class="go">Закрыть</button></div>
+  <canvas id="v3" width="1000" height="640" style="width:100%;height:auto;background:#fafbfc;border-radius:8px;margin-top:8px;cursor:grab;touch-action:none"></canvas>
+  <p class="small" id="v3Info"></p>
+</div></div>
+<div class="sample" id="sample" hidden>
+  <div class="shead" id="smpHead">Образец <span id="smpNote">срисуй; проверяется только твой рисунок</span><button id="smpClose" title="Закрыть (O)">×</button></div>
+  <canvas id="smpCv" width="600" height="440" title="Щёлкни — крупнее / мельче"></canvas>
+  <img id="smpImg" alt="Мой референс" hidden title="Щёлкни — крупнее / мельче">
+  <div class="srow"><button id="smpPrev" title="Предыдущий">◀</button><button id="smpRnd" title="Случайный">🎲</button><button id="smpNext" title="Следующий">▶</button>
+    <input id="smpSeed" type="number" min="1" max="999999" title="Номер образца: тот же номер — тот же куб"><span style="flex:1"></span>
+    <button id="smpRef" title="Показать в окошке мой референс вместо образца" hidden>Мой референс</button></div>
+</div>
 <main id="main">
   <section class="card" id="refCard">
     <h2>Референс</h2>
@@ -105,16 +167,32 @@
     <h2>Мой рисунок</h2>
     <div class="slot sel" id="drwSlot"><div class="hint">Скопируй свой рисунок и нажми ⌘V, или перетащи файл сюда. Или нажми «Рисовать здесь».</div></div>
     <div class="penbar" id="penBar" hidden>
-      <div class="grp" role="group" aria-label="Перо">
-        <button data-pen="solid" title="Видимые рёбра">Линия</button>
-        <button data-pen="dash" title="Невидимые рёбра — пунктиром (можно и не рисовать)">Пунктир</button>
+      <div class="grp" role="group" aria-label="Инструмент">
+        <button data-tool="pen" title="Карандаш (B). С Shift — прямая">Карандаш</button>
+        <button data-tool="line" title="Прямая (L): тяни от начала к концу">Прямая</button>
+        <button data-tool="dash" title="Невидимое ребро (D): прямая пунктиром. Можно и не рисовать">Невидимое</button>
+        <button data-tool="eraser" title="Ластик (E): стирает там, где проведёшь">Ластик</button>
       </div>
-      <button id="undo" title="Убрать последний штрих (⌘Z)">Отменить</button>
-      <button id="wipe" title="Стереть весь рисунок">Стереть всё</button>
+      <div class="grp">
+        <button id="undo" title="Отменить (⌘Z)">↶</button>
+        <button id="redo" title="Вернуть (⇧⌘Z)">↷</button>
+        <button id="wipe" title="Стереть всё">Стереть всё</button>
+      </div>
+      <div class="grp">
+        <label class="btn" id="underBtn" title="Картинка под листом, чтобы обвести (в разбор не попадает). Можно и перетащить файл на лист">Подложка…<input id="underFile" type="file" accept="image/*" hidden></label>
+        <button id="underOff" title="Убрать подложку" hidden>×</button>
+        <button id="example" title="Куб с ошибкой — посмотреть, как выглядит разбор">Пример</button>
+        <button id="savePng" title="Скачать рисунок с листа картинкой (PNG)">PNG</button>
+      </div>
+      <button id="liveBtn" aria-pressed="true" title="Проверка на лету (V): линии красятся по направлениям, сходятся ли они в свою точку схода — сразу, пока рисуешь">На лету</button>
       <button id="edit" title="Вернуться к рисунку и дорисовать">Дорисовать</button>
       <button id="check" class="go" title="Разобрать рисунок (Enter)">Разобрать</button>
     </div>
+    <div class="livebar" id="liveBar" hidden></div>
     <div class="chips">
+      <button class="chip" data-l="axes" aria-pressed="true" title="Рёбра в цвет своего направления: оранжевые, синие, розовые. Рёбра одного цвета должны сходиться в одну точку схода">Направления рёбер</button>
+      <button class="chip" data-l="rays" aria-pressed="false" title="Рёбра продлены до своих точек схода (T)">Лучи к точкам схода</button>
+      <button class="chip" data-l="horizon" aria-pressed="false" title="Линия горизонта (H)">Горизонт</button>
       <button class="chip" data-l="model" aria-pressed="true">Предмет</button>
       <button class="chip" data-l="fix" aria-pressed="true">Как надо</button>
       <button class="chip" data-l="bad" aria-pressed="true">Неверные линии</button>
@@ -129,6 +207,12 @@
     </div>
   </section>
   <aside class="card">
+    <div class="score" id="scoreCard" hidden>
+      <div class="ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" fill="none" stroke="#eceff2" stroke-width="3.2"/><circle id="scoreArc" cx="18" cy="18" r="15.5" fill="none" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="0 100" pathLength="100"/></svg><b id="scoreNum"></b></div>
+      <div style="flex:1;min-width:0"><h3 id="scoreGrade"></h3><p id="scoreSum"></p><div id="scoreParts"></div></div>
+    </div>
+    <div class="jrow" id="jrow" hidden><button id="toJournal" class="go" title="Сохранить рисунок и разбор в журнал">В журнал</button><button id="view3d" title="Восстановленный предмет в 3D: покрути его мышью (клавиша 3)">3D-вид</button></div>
+    <ul class="good" id="good" hidden></ul>
     <h2>Что поправить</h2>
     <ul class="issues" id="issues"><li data-sev="0"><h3>Вставь рисунок</h3><p>Разбор займёт от 10 секунд до 1–2 минут (у срезанных форм и листов с несколькими предметами — дольше).</p></li></ul>
     <p class="small" style="margin-top:10px">Щелчок по замечанию оставит на рисунке только его. Ещё раз — показать всё.</p>
@@ -137,8 +221,9 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false, mode: "image", strokes: [], pen: "solid", editing: false };
+  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false, journal: [], live: localStorage.getItem("sketch3d.live") !== "0", mode: "image", strokes: [], tool: "pen", hist: [], fut: [], under: null, editing: false };
   try { const c = JSON.parse(localStorage.getItem("sketch3d.ui") || "{}"); S.intent = ["auto", "cube", "box", "cut", "boxes", "vps"].includes(c.intent) ? c.intent : c.cube ? "cube" : "auto"; S.strict = ["auto", "clean", "sketch", "rough"].includes(c.strict) ? c.strict : "auto"; Object.assign(S.layers, c.layers || {}); } catch {}
+  if (S.layers.axes === undefined) S.layers.axes = true;
   const save = () => { try { localStorage.setItem("sketch3d.ui", JSON.stringify({ intent: S.intent, strict: S.strict, layers: S.layers })); } catch {} };
   try { S.strokes = JSON.parse(localStorage.getItem("sketch3d.strokes") || "[]"); } catch {}
   const saveStrokes = () => { try { localStorage.setItem("sketch3d.strokes", JSON.stringify(S.strokes)); } catch {} };
@@ -154,8 +239,15 @@
     $("drawMode").setAttribute("aria-pressed", drawing);
     $("penBar").hidden = !drawing;
     $("main").classList.toggle("nodraw-ref", drawing && !S.ref);
-    document.querySelectorAll("[data-pen]").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.pen === S.pen); b.disabled = !S.editing; });
-    $("undo").disabled = $("wipe").disabled = !S.editing || !S.strokes.length || S.busy;
+    document.querySelectorAll("[data-tool]").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.tool === S.tool); b.disabled = !S.editing; });
+    $("undo").disabled = !S.editing || !S.hist.length || S.busy;
+    $("redo").disabled = !S.editing || !S.fut.length || S.busy;
+    $("wipe").disabled = !S.editing || !S.strokes.length || S.busy;
+    $("underOff").hidden = !S.under;
+    $("example").disabled = S.busy;
+    $("savePng").disabled = !S.strokes.length;
+    $("liveBtn").setAttribute("aria-pressed", S.live);
+    if (!(drawing && S.editing)) $("liveBar").hidden = true;
     $("edit").hidden = S.editing;
     $("check").disabled = !S.strokes.length || S.busy;
     $("again").disabled = !(S.drw || (drawing && S.strokes.length)) || S.busy;
@@ -172,6 +264,7 @@
     if (slot === "ref") {
       $("refSlot").innerHTML = `<div class="stage"><img src="${url}" alt="Референс"></div>`;
       S.slot = "drw";
+      smpSync();
     } else {
       S.mode = "image"; S.editing = false;
       S.res = null; S.sel = null; S.anchors = []; S.picking = false;
@@ -206,6 +299,7 @@
     }
     if (!S.drw) return;
     S.busy = true; ui(); status("Восстанавливаю предмет…", true);
+    $("scoreCard").hidden = $("jrow").hidden = $("good").hidden = true;
     $("issues").innerHTML = '<li data-sev="0"><h3>Разбираю…</h3><p>Ищу три направления рёбер, подгоняю предмет и камеру, пробую срезы.</p></li>';
     try {
       const png = await toPNG(S.drw);
@@ -219,7 +313,22 @@
         n1 = j.issues.filter((i) => i.sev === 1).length;
       status(`${n2 ? "ошибок: " + n2 : "ошибок нет"}${n1 ? " · заметок: " + n1 : ""} · ${j.sec} с`);
     } catch (e) { e instanceof TypeError ? gone() : status("Ошибка разбора: " + e.message); S.res = null; }
-    S.busy = false; ui(); draw(); list();
+    S.busy = false; ui(); draw(); list(); showScore();
+  }
+  const scColor = (v) => (v >= 90 ? "#2e8b57" : v >= 75 ? "#5b9a3c" : v >= 60 ? "#b5832a" : "#c0392b");
+  function showScore() {
+    const sc = S.res && S.res.score;
+    $("scoreCard").hidden = $("jrow").hidden = $("good").hidden = !sc;
+    if (!sc) return;
+    $("scoreNum").textContent = sc.score;
+    $("scoreArc").setAttribute("stroke", scColor(sc.score));
+    $("scoreArc").setAttribute("stroke-dasharray", `${sc.score} 100`);
+    $("scoreGrade").textContent = sc.grade;
+    $("scoreSum").textContent = sc.summary;
+    $("scoreParts").innerHTML = sc.parts.map((p) => `<div class="part"><span>${esc(p.name)}</span><span>${p.val}</span></div><div class="sbar"><i style="width:${p.val}%;background:${scColor(p.val)}"></i></div>`).join("");
+    $("good").innerHTML = sc.good.map((g) => `<li class="${g.ok ? "y" : "n"}"${g.axis !== undefined ? ` style="color:${sc.axis_colors[g.axis]}"` : ""}>${esc(g.text)}</li>`).join("");
+    $("toJournal").disabled = false; $("toJournal").textContent = "В журнал";
+    $("view3d").hidden = !obj3d();
   }
   function list() {
     const ul = $("issues");
@@ -254,6 +363,30 @@
     const dim = sel ? 0.25 : 1;
     const sw = Math.max(W, H) / 400;
     const objs = r ? (r.objects || [r]) : [];
+    if (r && S.res.overlay && S.res.score) {
+      const cols = S.res.score.axis_colors;
+      objs.forEach((o, n) => {
+        const ov = S.res.overlay[n] || {};
+        if (S.layers.horizon && ov.horizon) svg += seg(ov.horizon[0], ov.horizon[1], "", `stroke="#5b636e" stroke-width="${1.4 * sw}" stroke-dasharray="${10 * sw} ${6 * sw}" opacity="${sel ? 0.3 : 0.8}"`);
+        if (S.layers.rays && ov.vps && o.A) {
+          o.A.forEach((a, k) => {
+            const j = ov.edge_axis[k], v = ov.vps[j], b = o.B[k];
+            if (!v || !o.visible[k]) return;
+            // от ближнего к точке схода конца ребра — до точки схода
+            const near = Math.hypot(a[0] - v[0], a[1] - v[1]) < Math.hypot(b[0] - v[0], b[1] - v[1]) ? a : b;
+            svg += seg(near, v, "", `stroke="${cols[j]}" stroke-width="${0.9 * sw}" stroke-dasharray="${5 * sw} ${4 * sw}" opacity="${sel ? 0.25 : 0.6}"`);
+          });
+          ov.vps.forEach((v, j) => v && (svg += `<circle cx="${v[0]}" cy="${v[1]}" r="${5 * sw}" fill="${cols[j]}" opacity="0.85"/>`));
+        }
+      });
+    }
+    if (r && S.layers.axes && S.res.axes && S.res.score) {
+      const cols = S.res.score.axis_colors;
+      objs.forEach((o, n) => (o.drawn || []).forEach(([a, b], k) => {
+        const j = (S.res.axes[n] || [])[k];
+        if (j >= 0) svg += seg(a, b, "", `stroke="${cols[j]}" stroke-width="${2.2 * sw}" stroke-linecap="round" opacity="${0.8 * (sel ? 0.4 : 1)}"`);
+      }));
+    }
     objs.forEach((o, n) => {
       if (!o.A) return;
       // при выбранном замечании модель его предмета — ярче, остальные — бледнее
@@ -284,6 +417,15 @@
           for (const [a, b] of m.box || []) svg += seg(a, b, "", `stroke="#13a36a" stroke-width="${1.8 * sw}" stroke-dasharray="${8 * sw} ${5 * sw}" opacity="0.75"`);
           for (const [a, b] of m.boxh || []) svg += seg(a, b, "", `stroke="#13a36a" stroke-width="${1 * sw}" stroke-dasharray="${4 * sw} ${4 * sw}" opacity="0.6"`);
         }
+        if (sel === i && m.meter) {
+          // мерка пропорций: отметка поперёк ребра — где оно должно кончаться
+          for (const q of m.meter) {
+            const dx = q.b[0] - q.a[0], dy = q.b[1] - q.a[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L, col = q.ok ? "#2e8b57" : "#d9822b";
+            svg += seg(q.a, q.b, "", `stroke="${col}" stroke-width="${1.6 * sw}" stroke-dasharray="${3 * sw} ${3 * sw}" opacity="0.9"`);
+            svg += seg([q.b[0] - nx * 9 * sw, q.b[1] - ny * 9 * sw], [q.b[0] + nx * 9 * sw, q.b[1] + ny * 9 * sw], "", `stroke="${col}" stroke-width="${3 * sw}" stroke-linecap="round"`);
+            svg += `<text x="${q.b[0] + nx * 14 * sw}" y="${q.b[1] + ny * 14 * sw}" font-size="${10 * sw}" font-family="-apple-system,sans-serif" font-weight="600" fill="${col}" paint-order="stroke" stroke="#fff" stroke-width="${3 * sw}">${esc(q.text)}</text>`;
+          }
+        }
         if (S.layers.fix) {
           for (const [a, b] of m.fix || []) svg += seg(a, b, "", `stroke="${i.kind === "missing" ? "#d9822b" : "#13a36a"}" stroke-width="${2.6 * sw}" stroke-dasharray="${8 * sw} ${5 * sw}" opacity="${op}"`);
           for (const [a, b] of m.arrow || []) svg += seg(a, b, "", `stroke="#d23c3c" stroke-width="${2.4 * sw}" marker-end="url(#arR)" opacity="${op}"`);
@@ -299,31 +441,125 @@
     slot.innerHTML = `<div class="stage"><img src="${S.drw}" alt="Мой рисунок" style="opacity:${r ? 0.55 : 1}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${defs}${svg}</svg></div>`;
   }
   // рисование прямо на странице: штрихи в координатах листа PAD, пунктир — невидимые рёбра
-  const PAD = { w: 1200, h: 900, lw: 3 };
-  function paint(ctx, list) {
+  const PAD = { w: 1200, h: 900, lw: 3, eraser: 16 };
+  let underImg = null;
+  function paint(ctx, list, under, colors) {
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, PAD.w, PAD.h);
+    if (under) {
+      // подложка — вписана в лист, бледно; в разбор не попадает
+      const k = Math.min(PAD.w / under.width, PAD.h / under.height), w = under.width * k, h = under.height * k;
+      ctx.globalAlpha = 0.35; ctx.drawImage(under, (PAD.w - w) / 2, (PAD.h - h) / 2, w, h); ctx.globalAlpha = 1;
+    }
     ctx.strokeStyle = "#111"; ctx.lineWidth = PAD.lw; ctx.lineCap = "round"; ctx.lineJoin = "round";
-    for (const st of list) {
+    list.forEach((st, k) => {
+      if (colors) ctx.strokeStyle = colors[k] || "#111";
       ctx.setLineDash(st.dash ? [14, 11] : []);
       ctx.beginPath();
       st.pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       if (st.pts.length === 1) ctx.lineTo(st.pts[0][0] + 0.1, st.pts[0][1]);
       ctx.stroke();
-    }
+    });
     ctx.setLineDash([]);
   }
-  // дрожь мыши и пера: штрих — через каждые 3 px, каждая точка — среднее соседних в пределах ±9 px (углы почти
-  // не скругляются, а волна руки уходит; иначе распознавание дробит линию на куски и считает рисунок грубым)
-  function smooth(pts) {
-    if (pts.length < 3) return pts;
+  // ---------- проверка на лету: три направления, их точки схода и разброс — сразу, на странице ----------
+  const LIVE_COL = ["#d9772b", "#3b6fd6", "#c0479a"], LIVE_NAME = ["Оранжевые", "Синие", "Розовые"];
+  function liveAnalyze(strokes) {
+    const sc = 1 / PAD.w, cx = PAD.w / 2, cy = PAD.h / 2, segs = [];
+    strokes.forEach((st, i) => {
+      const P = st.pts.length < 3 ? dense(st.pts) : st.pts;
+      if (P.length < 2) return;
+      let mx = 0, my = 0; for (const [x, y] of P) (mx += x), (my += y); mx /= P.length; my /= P.length;
+      let sxx = 0, sxy = 0, syy = 0; for (const [x, y] of P) (sxx += (x - mx) ** 2), (sxy += (x - mx) * (y - my)), (syy += (y - my) ** 2);
+      const th = 0.5 * Math.atan2(2 * sxy, sxx - syy), dx = Math.cos(th), dy = Math.sin(th);
+      let t0 = Infinity, t1 = -Infinity, r2 = 0;
+      for (const [x, y] of P) { const t = (x - mx) * dx + (y - my) * dy; t0 = Math.min(t0, t); t1 = Math.max(t1, t); r2 += ((x - mx) * -dy + (y - my) * dx) ** 2; }
+      const L = t1 - t0, rms = Math.sqrt(r2 / P.length);
+      if (L < 40 || rms > 0.04 * L) return;  // короткие и кривые штрихи не проверяются
+      const a = [(mx + dx * t0 - cx) * sc, (my + dy * t0 - cy) * sc], b = [(mx + dx * t1 - cx) * sc, (my + dy * t1 - cy) * sc];
+      const l = cross([a[0], a[1], 1], [b[0], b[1], 1]), n = Math.hypot(l[0], l[1]) || 1;
+      segs.push({ i, a, b, m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], d: [dx, dy], L: L * sc, l: l.map((v) => v / n) });
+    });
+    // поворот отрезка от направления на точку схода v (однородную), градусы
+    const ang = (g, v) => { const u = [v[0] - g.m[0] * v[2], v[1] - g.m[1] * v[2]], nu = Math.hypot(u[0], u[1]); return nu < 1e-12 ? 90 : (Math.asin(Math.min(1, Math.abs(g.d[0] * u[1] - g.d[1] * u[0]) / nu)) * 180) / Math.PI; };
+    // точка схода группы: наименьший собственный вектор Σ w·l·lᵀ (Якоби для 3×3)
+    const vpOf = (G) => {
+      const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+      for (const g of G) for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) M[r][c] += g.L * g.l[r] * g.l[c];
+      let V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+      for (let it = 0; it < 30; it++) for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+        if (Math.abs(M[p][q]) < 1e-15) continue;
+        const t = 0.5 * Math.atan2(2 * M[p][q], M[q][q] - M[p][p]), c = Math.cos(t), s_ = Math.sin(t);
+        for (let k = 0; k < 3; k++) { const a = M[k][p], b = M[k][q]; M[k][p] = c * a - s_ * b; M[k][q] = s_ * a + c * b; }
+        for (let k = 0; k < 3; k++) { const a = M[p][k], b = M[q][k]; M[p][k] = c * a - s_ * b; M[q][k] = s_ * a + c * b; }
+        for (let k = 0; k < 3; k++) { const a = V[k][p], b = V[k][q]; V[k][p] = c * a - s_ * b; V[k][q] = s_ * a + c * b; }
+      }
+      const j = [0, 1, 2].reduce((a, k) => (M[k][k] < M[a][a] ? k : a), 0);
+      return [V[0][j], V[1][j], V[2][j]];
+    };
+    let rest = segs.slice();
+    const fams = [];
+    for (let f = 0; f < 3 && rest.length >= 2; f++) {
+      let best = null;
+      for (let x = 0; x < rest.length; x++) for (let y = x + 1; y < rest.length; y++) {
+        const v = cross(rest[x].l, rest[y].l);
+        if (Math.hypot(...v) < 1e-12) continue;
+        const inl = rest.filter((g) => ang(g, v) < 2.5), w = inl.reduce((s2, g) => s2 + g.L, 0);
+        if (inl.length >= 2 && (!best || w > best.w)) best = { inl, w };
+      }
+      if (!best) break;
+      fams.push({ core: best.inl, vp: vpOf(best.inl) });
+      rest = rest.filter((g) => !best.inl.includes(g));
+    }
+    // каждая линия — к направлению, в чью точку схода идёт точнее всего (до 12°): так неверное ребро попадает в своё
+    // направление и видно, на сколько оно мимо
+    const memb = fams.map(() => []), free = [];
+    for (const g of segs) {
+      const da = fams.map((F) => ang(g, F.vp)), j = da.indexOf(Math.min(...da));
+      if (j >= 0 && da[j] < 12) memb[j].push({ g, deg: da[j] }); else free.push(g.i);
+    }
+    // цвет: самое вертикальное направление — розовое, остальные по наклону — оранжевое и синее
+    const meanAng = memb.map((M) => { let sx = 0, sy = 0; for (const { g } of M) { const t = 2 * Math.atan2(g.d[1], g.d[0]); sx += g.L * Math.cos(t); sy += g.L * Math.sin(t); } return ((Math.atan2(sy, sx) / 2) * 180) / Math.PI; });
+    const order = memb.map((_, j) => j).filter((j) => memb[j].length >= 2);
+    const vert = order.reduce((a, j) => (a < 0 || Math.abs(Math.abs(meanAng[j]) - 90) < Math.abs(Math.abs(meanAng[a]) - 90) ? j : a), -1);
+    const others = order.filter((j) => j !== vert).sort((x, y) => meanAng[x] - meanAng[y]);
+    const colorOf = {}; others.forEach((j, k) => (colorOf[j] = k)); if (vert >= 0 && order.length === 3) colorOf[vert] = 2; else if (vert >= 0) colorOf[vert] = others.length;
+    return order.map((j) => {
+      const M = memb[j], W = M.reduce((s2, x) => s2 + x.g.L, 0), spread = Math.sqrt(M.reduce((s2, x) => s2 + x.g.L * x.deg * x.deg, 0) / W);
+      const worst = M.reduce((a, x) => (!a || x.deg > a.deg ? x : a), null);
+      const v = fams[j].vp, vp = Math.abs(v[2]) > 1e-9 ? [v[0] / v[2] / sc + cx, v[1] / v[2] / sc + cy] : null;
+      return { color: colorOf[j], lines: M.map((x) => x.g.i), spread, worst: worst && worst.deg > 3 ? { i: worst.g.i, deg: worst.deg } : null, vp };
+    }).concat([{ free }]);
+  }
+  let liveRes = null;
+  function liveUpdate() {
+    const bar = $("liveBar");
+    if (!S.live || S.mode !== "draw" || !S.editing || !S.strokes.length) { liveRes = null; bar.hidden = true; return; }
+    const R = liveAnalyze(S.strokes), fams = R.filter((F) => F.lines);
+    liveRes = R;
+    const fmt = (v) => v.toFixed(1).replace(".", ",");
+    let html = fams.sort((a, b) => a.color - b.color).map((F) => {
+      const cls = F.worst ? (F.worst.deg > 6 ? "lb" : "lw") : "lg";
+      return `<span><b style="color:${LIVE_COL[F.color]}">${LIVE_NAME[F.color]}</b> ${F.lines.length}: <span class="${cls}">${F.worst ? `одна уходит на ${fmt(F.worst.deg)}°` : `сходятся (${fmt(F.spread)}°) ✓`}</span></span>`;
+    }).join("");
+    if (fams.length < 3) html += `<span class="small">${fams.length ? "Ещё направление: " : ""}нужно хотя бы по два ребра каждого из трёх направлений</span>`;
+    else if (fams.every((F) => !F.worst)) html += `<span class="lg">Все три направления сходятся — можно разбирать (Enter)</span>`;
+    bar.innerHTML = html; bar.hidden = false;
+  }
+  // точки штриха через каждые 3 px (для ластика и сглаживания)
+  function dense(pts) {
     const q = [pts[0]];
     for (const p of pts.slice(1)) {
-      let [x0, y0] = q[q.length - 1];
-      const d = Math.hypot(p[0] - x0, p[1] - y0);
-      for (let t = 3; t <= d; t += 3) q.push([x0 + ((p[0] - x0) * t) / d, y0 + ((p[1] - y0) * t) / d]);
+      const [x0, y0] = q[q.length - 1], d = Math.hypot(p[0] - x0, p[1] - y0);
+      for (let t = 3; t < d; t += 3) q.push([x0 + ((p[0] - x0) * t) / d, y0 + ((p[1] - y0) * t) / d]);
+      q.push(p);
     }
-    q.push(pts[pts.length - 1]);
-    const k = 3;
+    return q;
+  }
+  // дрожь мыши и пера: каждая точка — среднее соседних в пределах ±9 px (углы почти не скругляются, а волна руки
+  // уходит; иначе распознавание дробит линию на куски и считает рисунок грубым). Прямые не трогаются.
+  function smooth(pts) {
+    if (pts.length < 3) return pts;
+    const q = dense(pts), k = 3;
     return q.map((p, i) => {
       if (i === 0 || i === q.length - 1) return p;
       const lo = Math.max(0, i - k), hi = Math.min(q.length - 1, i + k);
@@ -338,51 +574,405 @@
     paint(c.getContext("2d"), S.strokes.map((st) => ({ ...st, pts: smooth(st.pts) })));
     return c.toDataURL("image/png");
   }
+  // история для «отменить / вернуть»: снимок штрихов до каждого изменения
+  function remember() { S.hist.push(JSON.stringify(S.strokes)); if (S.hist.length > 200) S.hist.shift(); S.fut = []; }
+  function undo() { if (!S.hist.length) return; S.fut.push(JSON.stringify(S.strokes)); S.strokes = JSON.parse(S.hist.pop()); saveStrokes(); ui(); draw(); }
+  function redo() { if (!S.fut.length) return; S.hist.push(JSON.stringify(S.strokes)); S.strokes = JSON.parse(S.fut.pop()); saveStrokes(); ui(); draw(); }
+  // ластик: убрать точки штрихов в круге, штрих распадается на куски
+  function eraseAt(p) {
+    const r = PAD.eraser, out = [];
+    let hit = false;
+    for (const st of S.strokes) {
+      const q = st.pts.length < 3 ? dense(st.pts) : st.pts;
+      let run = [];
+      for (const pt of q) {
+        if (Math.hypot(pt[0] - p[0], pt[1] - p[1]) <= r) { hit = true; if (run.length > 1) out.push({ ...st, pts: run }); run = []; }
+        else run.push(pt);
+      }
+      if (run.length > 1) out.push({ ...st, pts: q === st.pts || run.length !== q.length ? run : st.pts });
+    }
+    if (hit) S.strokes = out;
+    return hit;
+  }
   function showPad() {
     const slot = $("drwSlot");
-    slot.innerHTML = `<div class="pad"><canvas id="pad" width="${PAD.w}" height="${PAD.h}" aria-label="Лист для рисования"></canvas><div class="hint" id="padHint">Рисуй куб мышью или пером: рёбра — прямыми штрихами, невидимые — пером «Пунктир» (или не рисуй их). Потом «Разобрать» или Enter.</div></div>`;
+    slot.innerHTML = `<div class="pad"><canvas id="pad" width="${PAD.w}" height="${PAD.h}" aria-label="Лист для рисования"></canvas><div class="hint" id="padHint">Рисуй куб мышью или пером: рёбра — прямыми штрихами («Прямая» или Shift), невидимые — «Невидимое» (или не рисуй их). Ластик — E. Потом «Разобрать» или Enter.</div></div>`;
     const cv = $("pad"), ctx = cv.getContext("2d");
-    const redraw = () => { paint(ctx, S.strokes); $("padHint").hidden = S.strokes.length > 0; };
+    let hover = null, cur = null, erasing = false;
+    const redraw = () => {
+      if (!cur && !erasing) liveUpdate();
+      let colors = null;
+      if (liveRes) {
+        colors = S.strokes.map(() => "#9aa1ab");
+        for (const F of liveRes) if (F.lines) { F.lines.forEach((i) => (colors[i] = LIVE_COL[F.color])); if (F.worst) colors[F.worst.i] = "#d23c3c"; }
+        if (cur) colors[S.strokes.length - 1] = "#111";
+      }
+      paint(ctx, S.strokes, underImg, colors);
+      if (liveRes) for (const F of liveRes) if (F.worst) {
+        // угол у линии, которая уходит мимо своей точки схода
+        const P = S.strokes[F.worst.i].pts, m = P[Math.floor(P.length / 2)] || P[0], q = P.length > 1 ? P[P.length - 1] : m;
+        const dx = q[0] - P[0][0], dy = q[1] - P[0][1], L = Math.hypot(dx, dy) || 1;
+        ctx.font = "600 22px -apple-system, system-ui, sans-serif"; ctx.lineWidth = 5; ctx.strokeStyle = "#fff"; ctx.fillStyle = "#d23c3c";
+        const tx = m[0] + (dy / L) * 22, ty = m[1] - (dx / L) * 22, t = `${F.worst.deg.toFixed(0)}°`;
+        ctx.strokeText(t, tx, ty); ctx.fillText(t, tx, ty);
+      }
+      if (liveRes) for (const F of liveRes) if (F.vp && F.vp[0] > -40 && F.vp[0] < PAD.w + 40 && F.vp[1] > -40 && F.vp[1] < PAD.h + 40) {
+        // точка схода направления, если она на листе
+        ctx.fillStyle = LIVE_COL[F.color]; ctx.globalAlpha = 0.8; ctx.beginPath(); ctx.arc(F.vp[0], F.vp[1], 7, 0, 2 * Math.PI); ctx.fill(); ctx.globalAlpha = 1;
+      }
+      $("padHint").hidden = S.strokes.length > 0 || !!underImg;
+      if (S.tool === "eraser" && hover) { ctx.strokeStyle = "#d23c3c"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(hover[0], hover[1], PAD.eraser, 0, 2 * Math.PI); ctx.stroke(); }
+    };
+    S.redrawPad = redraw;
+    cv.style.cursor = S.tool === "eraser" ? "none" : "crosshair";
     const at = (e) => { const r = cv.getBoundingClientRect(); return [Math.round(((e.clientX - r.left) / r.width) * PAD.w * 10) / 10, Math.round(((e.clientY - r.top) / r.height) * PAD.h * 10) / 10]; };
-    let cur = null;
     cv.onpointerdown = (e) => {
       if (e.button > 0 || S.busy) return;
       cv.setPointerCapture(e.pointerId);
-      cur = { pts: [at(e)], dash: S.pen === "dash" };
+      remember();
+      const p = at(e);
+      if (S.tool === "eraser") { erasing = true; eraseAt(p); hover = p; redraw(); return; }
+      cur = { pts: [p], dash: S.tool === "dash", straight: S.tool !== "pen" };
       S.strokes.push(cur); redraw();
     };
     cv.onpointermove = (e) => {
-      if (!cur) return;
-      for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) cur.pts.push(at(ev));
+      hover = at(e);
+      if (erasing) { for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) eraseAt(at(ev)); redraw(); return; }
+      if (!cur) { if (S.tool === "eraser") redraw(); return; }
+      // прямая: инструментом «Прямая», «Невидимое» или карандашом с Shift
+      if (cur.straight || e.shiftKey) cur.pts = [cur.pts[0], hover];
+      else for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) cur.pts.push(at(ev));
       redraw();
     };
-    cv.onpointerup = cv.onpointercancel = () => { if (!cur) return; cur = null; saveStrokes(); ui(); };
+    cv.onpointerleave = () => { hover = null; if (S.tool === "eraser") redraw(); };
+    cv.onpointerup = cv.onpointercancel = () => {
+      if (erasing) { erasing = false; saveStrokes(); ui(); redraw(); return; }
+      if (!cur) return;
+      // щелчок без движения прямой не рисует
+      if (cur.straight && cur.pts.length < 2) S.strokes.pop();
+      delete cur.straight;
+      cur = null; saveStrokes(); ui(); redraw();
+    };
     redraw();
   }
   function startDrawing() {
     S.mode = "draw"; S.editing = true; S.slot = "drw";
     S.res = null; S.sel = null; S.anchors = []; S.picking = false;
+    $("scoreCard").hidden = $("jrow").hidden = $("good").hidden = true;
     $("issues").innerHTML = '<li data-sev="0"><h3>Нарисуй куб или коробку</h3><p>Разбор займёт от 10 секунд до 1–2 минут.</p></li>';
-    ui(); draw(); status("Рисуй на листе. «Разобрать» или Enter — проверить.");
+    ui(); draw(); status("Рисуй на листе. B — карандаш, L — прямая, D — невидимое, E — ластик, ⌘Z — отменить. Enter — разобрать.");
+  }
+  function setTool(t) { S.tool = t; ui(); if (S.editing && $("pad")) { $("pad").style.cursor = t === "eraser" ? "none" : "crosshair"; S.redrawPad && S.redrawPad(); } }
+  function setUnder(url) {
+    if (!url) { S.under = null; underImg = null; ui(); S.redrawPad && S.redrawPad(); return; }
+    const im = new Image();
+    im.onload = () => { S.under = url; underImg = im; ui(); S.redrawPad && S.redrawPad(); status("Подложка под листом — обводи. В разбор она не попадает."); };
+    im.src = url;
+  }
+  // пример: куб, у которого один угол сдвинут, — посмотреть, как выглядит разбор
+  function exampleStrokes() {
+    const yaw = 0.62, pit = 0.42, D = 6, f = 1100, V = [];
+    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
+      const X = x * Math.cos(yaw) + z * Math.sin(yaw), Z = -x * Math.sin(yaw) + z * Math.cos(yaw);
+      const Y2 = y * Math.cos(pit) - Z * Math.sin(pit), Z2 = y * Math.sin(pit) + Z * Math.cos(pit) + D;
+      V.push({ p: [600 + (f * X) / Z2, 470 - (f * Y2) / Z2], z: Z2, s: [x, y, z] });
+    }
+    const far = V.reduce((a, v, i) => (v.z > V[a].z ? i : a), 0);
+    const top = V.reduce((a, v, i) => (i !== far && v.p[1] < V[a].p[1] ? i : a), far === 0 ? 1 : 0);
+    V[top].p = [V[top].p[0] + 48, V[top].p[1] + 12];
+    const out = [];
+    for (let i = 0; i < 8; i++) for (let j = i + 1; j < 8; j++) if (V[i].s.filter((c, k) => c !== V[j].s[k]).length === 1)
+      out.push({ pts: [V[i].p, V[j].p], dash: i === far || j === far });
+    return out;
   }
   $("drawMode").onclick = () => (S.mode === "draw" ? (S.editing ? null : startDrawing()) : startDrawing());
-  document.querySelectorAll("[data-pen]").forEach((b) => (b.onclick = () => { S.pen = b.dataset.pen; ui(); }));
-  $("undo").onclick = () => { S.strokes.pop(); saveStrokes(); ui(); draw(); };
-  $("wipe").onclick = () => { S.strokes = []; saveStrokes(); ui(); draw(); };
+  document.querySelectorAll("[data-tool]").forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+  $("undo").onclick = undo;
+  $("redo").onclick = redo;
+  $("wipe").onclick = () => { remember(); S.strokes = []; saveStrokes(); ui(); draw(); };
+  $("underFile").onchange = (e) => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => setUnder(r.result); r.readAsDataURL(f); e.target.value = ""; };
+  $("underOff").onclick = () => setUnder(null);
+  $("example").onclick = () => { if (S.mode !== "draw" || !S.editing) startDrawing(); remember(); S.strokes = exampleStrokes(); saveStrokes(); draw(); analyze(); };
   $("edit").onclick = () => startDrawing();
+  $("liveBtn").onclick = () => { S.live = !S.live; localStorage.setItem("sketch3d.live", S.live ? "1" : "0"); ui(); S.redrawPad && S.redrawPad(); liveUpdate(); };
+  $("savePng").onclick = () => {
+    const a = document.createElement("a");
+    a.href = exportPad(); a.download = `куб-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.png`; a.click();
+  };
   $("check").onclick = () => { S.useAnchors = false; analyze(); };
   window.addEventListener("keydown", (e) => {
-    if (S.mode !== "draw" || !S.editing || S.busy || e.target.closest("input")) return;
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); $("undo").click(); }
+    if (e.key === "Escape" && (!$("jModal").hidden || !$("m3d").hidden)) return ($("jModal").hidden = $("m3d").hidden = true);
+    if (!$("jModal").hidden || !$("m3d").hidden || e.target.closest("input, textarea")) return;
+    const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
+    // слои разбора: T — лучи, H — горизонт, пробел — «как надо»
+    if (S.res && !(S.mode === "draw" && S.editing) && !mod) {
+      if (k === "3") return $("view3d").click();
+      if (k === "t" || k === "h") { const l = k === "t" ? "rays" : "horizon"; S.layers[l] = !S.layers[l]; save(); ui(); draw(); return; }
+      if (e.key === " ") { e.preventDefault(); const i = (S.list || []).findIndex((x) => x.kind === "fix_all"); if (i >= 0) { S.sel = S.sel === i ? null : i; draw(); list(); } return; }
+    }
+    if (k === "o" && !mod) return $("smpBtn").click();
+    if (S.mode !== "draw" || !S.editing || S.busy) return;
+    if (mod && (k === "z" || k === "y")) { e.preventDefault(); (k === "y" || e.shiftKey ? redo : undo)(); }
+    else if (!mod && { b: 1, l: 1, d: 1, e: 1 }[k]) setTool({ b: "pen", l: "line", d: "dash", e: "eraser" }[k]);
+    else if (!mod && k === "v") $("liveBtn").click();
     else if (e.key === "Enter" && S.strokes.length) { e.preventDefault(); $("check").click(); }
   });
+  // журнал: хранится у приложения (файлом на компьютере), страница только показывает
+  const hash = (t) => { let h = 2166136261; for (let i = 0; i < t.length; i += 7) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + t.length.toString(36); };
+  async function jCall(path, body) {
+    const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+    S.journal = await r.json();
+    return S.journal;
+  }
+  // миниатюра: рисунок, предмет (зелёный пунктир) и неверные линии (красным), 320 px в ширину
+  function thumb() {
+    return new Promise((res) => {
+      const im = new Image();
+      im.onload = () => {
+        const r = S.res.result, W = r.image[0], H = r.image[1], k = 320 / W, c = document.createElement("canvas");
+        c.width = 320; c.height = Math.round(H * k);
+        const x = c.getContext("2d");
+        x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.globalAlpha = 0.85; x.drawImage(im, 0, 0, c.width, c.height); x.globalAlpha = 1;
+        const line = (a, b, col, w, dash) => { x.strokeStyle = col; x.lineWidth = w; x.setLineDash(dash || []); x.beginPath(); x.moveTo(a[0] * k, a[1] * k); x.lineTo(b[0] * k, b[1] * k); x.stroke(); };
+        (r.objects || [r]).forEach((o) => {
+          if (!o.A) return;
+          o.A.forEach((a, i) => o.visible[i] && line(a, o.B[i], "#2e8b57", 1.2, [4, 3]));
+          (o.bad || []).forEach((b) => line(b.a, b.b, "#d23c3c", 2));
+        });
+        res(c.toDataURL("image/jpeg", 0.8));
+      };
+      im.src = S.drw;
+    });
+  }
+  $("toJournal").onclick = async () => {
+    if (!S.res || !S.res.score) return;
+    const sc = S.res.score, id = hash(S.drw + S.intent + S.strict);
+    if (S.journal.some((e) => e.id === id) || (await jCall("/journal")).some((e) => e.id === id)) { $("toJournal").textContent = "Уже в журнале"; $("toJournal").disabled = true; return; }
+    const entry = { id, t: Date.now(), score: sc.score, grade: sc.grade, summary: sc.summary, intent: S.intent, strict: S.strict, source: S.mode === "draw" ? "pad" : "paste",
+      issues: S.res.issues.filter((i) => i.sev >= 1 && i.kind !== "fix_all").slice(0, 3).map((i) => i.title), thumb: await thumb() };
+    if (S.mode === "draw") entry.strokes = S.strokes; else entry.drawing = S.drw;
+    // рисовал по образцу — его номер: по нему известно, каким куб должен быть
+    if (SMP.on && !(SMP.ref && S.ref)) entry.sample = { seed: SMP.seed, box: S.intent === "box" };
+    await jCall("/journal/add", { entry });
+    $("toJournal").textContent = "В журнале ✓"; $("toJournal").disabled = true;
+    status("Сохранено в журнал.");
+  };
+  const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c);
+  function jRender() {
+    const items = S.journal.slice().sort((a, b) => b.t - a.t), last = items.slice(0, 10);
+    let o = "";
+    if (!items.length) o = '<p class="small">Пока пусто. После разбора нажми «В журнал» — рисунок, балл и замечания сохранятся здесь.</p>';
+    else {
+      const mean = Math.round(last.reduce((s, e) => s + e.score, 0) / last.length), hi = last.filter((e) => e.score >= 90).length, lo = last.filter((e) => e.score < 75).length;
+      const goal = last.length >= 10 && hi >= 8 && lo === 0;
+      o += `<div class="jstats"><div><b>${mean}</b>средний балл последних ${last.length}</div><div><b>${hi}</b>на 90 и выше</div><div><b>${lo}</b>ниже 75</div><div><b>${items.length}</b>всего ${plural(items.length, "рисунок", "рисунка", "рисунков")}</div></div>`;
+      o += `<div class="goal${goal ? " ok" : ""}">${goal ? "✓ Стабильно: 8 из 10 последних на 90+ и ни одного ниже 75 — можно двигаться дальше." : `Цель: 8 из 10 последних на 90+ и ни одного ниже 75${last.length < 10 ? ` (нужно ещё ${10 - last.length} ${plural(10 - last.length, "запись", "записи", "записей")})` : ""}.`}</div>`;
+      o += items.map((e) => `<div class="entry"><img src="${e.thumb}" alt=""><div class="sc" style="color:${scColor(e.score)}">${e.score}</div>
+        <div class="meta"><b>${esc(e.grade)}</b> · ${new Date(e.t).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}${e.sample ? ` · образец № ${e.sample.seed}` : ""}<br>${esc(e.summary || "")}${(e.issues || []).length ? "<br>" + e.issues.map(esc).join("<br>") : ""}
+          <div class="verd" data-id="${e.id}"><button data-v="right" aria-pressed="${e.verdict === "right"}" title="Разбор верный">Программа права</button><button data-v="wrong" aria-pressed="${e.verdict === "wrong"}" title="Разбор неверный: пропустила ошибку или нашла лишнее">Ошибается</button>
+          <input data-c placeholder="Комментарий: что задумано, где ошибка" value="${esc(e.comment || "")}"></div></div>
+        <div class="acts"><button data-open="${e.id}">На лист</button><button data-del="${e.id}">Удалить</button></div></div>`).join("");
+    }
+    $("jBody").innerHTML = o;
+  }
+  $("journalBtn").onclick = async () => { $("jModal").hidden = false; $("jBody").innerHTML = '<p class="small">Загружаю…</p>'; try { await jCall("/journal"); jRender(); } catch { gone(); } };
+  $("jClose").onclick = () => ($("jModal").hidden = true);
+  $("jModal").addEventListener("click", async (e) => {
+    if (e.target === $("jModal")) return ($("jModal").hidden = true);
+    const vb = e.target.closest(".verd button[data-v]");
+    if (vb) {
+      const id = vb.parentElement.dataset.id, en = S.journal.find((x) => x.id === id), v = en && en.verdict === vb.dataset.v ? null : vb.dataset.v;
+      await jCall("/journal/update", { id, verdict: v }); jRender(); return;
+    }
+    const del = e.target.closest("[data-del]"), op = e.target.closest("[data-open]");
+    if (del) {
+      // удаление в два нажатия
+      if (del.dataset.sure) { await jCall("/journal/delete", { id: del.dataset.del }); jRender(); }
+      else { del.dataset.sure = "1"; del.textContent = "Точно удалить?"; setTimeout(() => { if (del.isConnected) { delete del.dataset.sure; del.textContent = "Удалить"; } }, 3000); }
+    } else if (op) {
+      const en = S.journal.find((x) => x.id === op.dataset.open);
+      if (!en) return;
+      $("jModal").hidden = true;
+      if (en.strokes) { S.strokes = en.strokes; saveStrokes(); startDrawing(); }
+      else if (en.drawing) setImage("drw", en.drawing);
+    }
+  });
+  $("jModal").addEventListener("change", async (e) => {
+    const inp = e.target.closest(".verd input[data-c]");
+    if (inp) await jCall("/journal/update", { id: inp.parentElement.dataset.id, comment: inp.value.slice(0, 500) });
+  });
+  $("jExport").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(S.journal)], { type: "application/json" }));
+    a.download = `журнал-перспективы-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+  };
+  $("jImport").onchange = (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const r = new FileReader();
+    r.onload = async () => { try { const d = JSON.parse(r.result); await jCall("/journal/import", { entries: Array.isArray(d) ? d : d.entries || [] }); jRender(); } catch (er) { alert("Не удалось прочитать файл: " + er.message); } };
+    r.readAsText(f); e.target.value = "";
+  };
+  // 3D-вид восстановленного предмета: рёбра в его координатах, камера рисунка — точкой; тянуть — поворот
+  const V3 = { yaw: 0.6, pitch: 0.35, zoom: 1, asDrawn: true };
+  const mv = (M, v) => [M[0][0] * v[0] + M[0][1] * v[1] + M[0][2] * v[2], M[1][0] * v[0] + M[1][1] * v[1] + M[1][2] * v[2], M[2][0] * v[0] + M[2][1] * v[1] + M[2][2] * v[2]];
+  const tr = (M) => [[M[0][0], M[1][0], M[2][0]], [M[0][1], M[1][1], M[2][1]], [M[0][2], M[1][2], M[2][2]]];
+  function obj3d() { const r = S.res && S.res.result; const o = r && (r.objects ? r.objects[0] : r); return o && o.edges3d && o.R ? o : null; }
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = (a) => { const n = Math.hypot(...a) || 1; return a.map((v) => v / n); };
+  // «верх» предмета: его ось, которая на рисунке ближе всего к вертикали (и смотрит вверх по картинке)
+  function frame3d(o) {
+    const R = o.R, k = [0, 1, 2].reduce((a, j) => (Math.abs(R[1][j]) > Math.abs(R[1][a]) ? j : a), 0);
+    const u = [0, 0, 0]; u[k] = R[1][k] > 0 ? -1 : 1;
+    const h1 = unit(cross(u, Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1])), h2 = cross(u, h1);
+    return { u, h1, h2 };
+  }
+  function render3d() {
+    const o = obj3d(), cv = $("v3"), x = cv.getContext("2d"), W = cv.width, H = cv.height;
+    x.fillStyle = "#fafbfc"; x.fillRect(0, 0, W, H);
+    if (!o) return;
+    const R = o.R, eye0 = mv(tr(R), o.t).map((v) => -v);  // камера рисунка в координатах предмета
+    const ext = Math.max(...o.edges3d.flat().map((p) => Math.hypot(...p)));
+    const { u, h1, h2 } = frame3d(o);
+    let Rv, eye, f;
+    if (V3.asDrawn) {
+      Rv = R; eye = eye0; f = o.f * Math.min(W / o.image[0], H / o.image[1]) * 0.9 * V3.zoom;
+    } else {
+      const cp = Math.cos(V3.pitch), dir = [0, 1, 2].map((i) => cp * (Math.cos(V3.yaw) * h1[i] + Math.sin(V3.yaw) * h2[i]) + Math.sin(V3.pitch) * u[i]);
+      eye = dir.map((v) => (v * 5 * ext) / V3.zoom);
+      const z = dir.map((v) => -v), down = unit(z.map((v, i) => dot(u, z) * v - u[i])), xr = cross(down, z);
+      Rv = [xr, down, z]; f = 1.1 * Math.min(W, H);
+    }
+    const P = (X) => { const c = mv(Rv, [X[0] - eye[0], X[1] - eye[1], X[2] - eye[2]]); return c[2] > 1e-6 ? [W / 2 + (f * c[0]) / c[2], H / 2 + (f * c[1]) / c[2]] : null; };
+    const line = (a, b, col, w, dash) => { const pa = P(a), pb = P(b); if (!pa || !pb) return; x.strokeStyle = col; x.lineWidth = w; x.setLineDash(dash || []); x.beginPath(); x.moveTo(pa[0], pa[1]); x.lineTo(pb[0], pb[1]); x.stroke(); x.setLineDash([]); };
+    // пол: сетка под предметом
+    const floor = Math.min(...o.edges3d.flat().map((p) => dot(p, u)));
+    const at = (a, b) => [0, 1, 2].map((i) => u[i] * floor + h1[i] * a + h2[i] * b);
+    for (let i = -4; i <= 4; i++) { line(at(i * ext / 2, -2 * ext), at(i * ext / 2, 2 * ext), "#e3e7ec", 1); line(at(-2 * ext, i * ext / 2), at(2 * ext, i * ext / 2), "#e3e7ec", 1); }
+    const cols = (S.res.score && S.res.score.axis_colors) || ["#d9772b", "#3b6fd6", "#c0479a"];
+    x.lineCap = "round";
+    for (const [a, b] of o.edges3d) {
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]].map(Math.abs), j = d.indexOf(Math.max(...d)), L = Math.hypot(...d);
+      line(a, b, d[j] > 0.97 * L ? cols[j] : "#6b7280", 3);
+    }
+    if (!V3.asDrawn) {
+      // откуда смотрел рисующий: точка и луч к предмету
+      line(eye0, [0, 0, 0], "#2b6fd6", 1.5, [6, 5]);
+      const pe = P(eye0);
+      if (pe) { x.fillStyle = "#2b6fd6"; x.beginPath(); x.arc(pe[0], pe[1], 6, 0, 2 * Math.PI); x.fill(); x.font = "14px system-ui"; x.fillText("твой взгляд", pe[0] + 9, pe[1] - 8); }
+    }
+    const d = o.dims, mn = Math.min(...d);
+    const fov = (2 * Math.atan(o.image[0] / 2 / o.f) * 180) / Math.PI;
+    $("v3Info").textContent = `Рёбра ${d.map((v) => (v / mn).toFixed(2).replace(".", ",")).join(" : ")} · угол обзора камеры ${Math.round(fov)}° · до предмета ${(Math.hypot(...eye0) / Math.cbrt(d[0] * d[1] * d[2])).toFixed(1).replace(".", ",")} его размера. Тяни мышью — повернуть, колесо — ближе / дальше.`;
+  }
+  $("view3d").onclick = () => { if (!obj3d()) return status("3D-вид — для одной коробки или куба."); V3.asDrawn = true; V3.zoom = 1; $("m3d").hidden = false; render3d(); };
+  $("v3Close").onclick = () => ($("m3d").hidden = true);
+  $("v3Reset").onclick = () => { V3.asDrawn = true; V3.zoom = 1; render3d(); };
+  (() => {
+    const cv = $("v3"); let drag = null;
+    cv.onpointerdown = (e) => { cv.setPointerCapture(e.pointerId); drag = [e.clientX, e.clientY]; cv.style.cursor = "grabbing";
+      if (V3.asDrawn) {
+        // начать поворот с того же направления, откуда смотрела камера рисунка
+        const o = obj3d();
+        if (o) { const { u, h1, h2 } = frame3d(o), e0 = unit(mv(tr(o.R), o.t).map((v) => -v)); V3.pitch = Math.asin(Math.max(-1, Math.min(1, dot(e0, u)))); V3.yaw = Math.atan2(dot(e0, h2), dot(e0, h1)); }
+        V3.asDrawn = false; V3.zoom = 1;
+      } };
+    cv.onpointermove = (e) => { if (!drag) return; V3.yaw += (e.clientX - drag[0]) * 0.01; V3.pitch = Math.max(-1.4, Math.min(1.4, V3.pitch + (e.clientY - drag[1]) * 0.01)); drag = [e.clientX, e.clientY]; render3d(); };
+    cv.onpointerup = () => { drag = null; cv.style.cursor = "grab"; };
+    cv.onwheel = (e) => { e.preventDefault(); V3.zoom = Math.max(0.3, Math.min(4, V3.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); render3d(); };
+  })();
+  // образец для срисовки: случайный куб (в режиме «Коробка» — коробка) по номеру; в разбор не попадает
+  const SMP = { on: false, seed: 1, big: false, ref: false, x: null, y: null };
+  try { Object.assign(SMP, JSON.parse(localStorage.getItem("sketch3d.sample") || "{}")); } catch {}
+  const saveSmp = () => { try { localStorage.setItem("sketch3d.sample", JSON.stringify(SMP)); } catch {} };
+  function rng32(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  function sampleBox(seed, box) {
+    const r = rng32(seed * 7349 + 11);
+    let d = [1, 1, 1];
+    if (box) { d = [0, 1, 2].map(() => Math.exp((r() - 0.5) * 1.3)); const g = Math.cbrt(d[0] * d[1] * d[2]); d = d.map((v) => v / g); }
+    let yaw;
+    do yaw = r() * 2 * Math.PI; while (Math.abs(Math.sin(2 * yaw)) < 0.35); // без вида «ребром»; «гранью» — ниже, нарочно
+    const size = Math.hypot(...d), D = (4.5 + 2.5 * r()) * size, kind = r(), two = kind < 0.75, front = kind < 0.25;
+    // фронтальный (одноточечный): грань к зрителю, куб сбоку от направления взгляда; ближе — перспектива заметнее
+    if (front) yaw = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2) + (r() - 0.5) * 0.06;
+    const ox = front ? (r() < 0.5 ? -1 : 1) * (0.45 + 0.5 * r()) * size : 0, Df = front ? (1.5 + 0.8 * r()) * size : D;
+    // двухточечная: камера горизонтально, куб выше или ниже глаз; трёхточечная: взгляд сверху или снизу на куб
+    const h = (r() < 0.75 ? 1 : -1) * (0.45 + 0.6 * r()) * size, el = (r() < 0.75 ? 1 : -1) * (0.35 + 0.35 * r());
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), ce = Math.cos(el), se = Math.sin(el);
+    const center = two ? [ox, -h * (front ? 0.7 : 1), Df] : [0, 0, D];
+    const V = [], S3 = [];
+    for (const sx of [-1, 1]) for (const syy of [-1, 1]) for (const sz of [-1, 1]) {
+      const o = [(sx * d[0]) / 2, (syy * d[1]) / 2, (sz * d[2]) / 2];
+      const w = [o[0] * cy + o[2] * sy, o[1], -o[0] * sy + o[2] * cy];  // поворот вокруг вертикали
+      let c = two ? [w[0] + center[0], w[1] + center[1], w[2] + center[2]] : (() => { const q = [w[0], w[1] * ce - w[2] * se, w[1] * se + w[2] * ce]; return [q[0], q[1], q[2] + D]; })();
+      V.push(c); S3.push([sx, syy, sz]);
+    }
+    const cen = V.reduce((a, v) => a.map((x, i) => x + v[i] / 8), [0, 0, 0]);
+    // грань видна, если смотрит на глаз (глаз — в начале координат)
+    const faceVis = (ax, sg) => { const vs = V.filter((_, i) => S3[i][ax] === sg), fc = vs.reduce((a, v) => a.map((x, i) => x + v[i] / 4), [0, 0, 0]); return fc.reduce((a, x, i) => a + (fc[i] - cen[i]) * -x, 0) > 0; };
+    const E = [];
+    for (let i = 0; i < 8; i++) for (let j = i + 1; j < 8; j++) {
+      const diff = [0, 1, 2].filter((k) => S3[i][k] !== S3[j][k]);
+      if (diff.length !== 1) continue;
+      const fixed = [0, 1, 2].filter((k) => k !== diff[0]);
+      const vis = fixed.some((k) => faceVis(k, S3[i][k]));
+      E.push([i, j, vis]);
+    }
+    const P = V.map((c) => [c[0] / c[2], -c[1] / c[2]]);
+    return { P, E };
+  }
+  function drawSample() {
+    const cv = $("smpCv"), x = cv.getContext("2d"), W = cv.width, H = cv.height;
+    x.fillStyle = "#fafbfc"; x.fillRect(0, 0, W, H);
+    const B = sampleBox(SMP.seed, S.intent === "box");
+    const xs = B.P.map((p) => p[0]), ys = B.P.map((p) => p[1]), x0 = Math.min(...xs), y0 = Math.min(...ys);
+    const k = Math.min((W * 0.8) / (Math.max(...xs) - x0), (H * 0.8) / (Math.max(...ys) - y0));
+    const P = B.P.map((p) => [(W - k * (Math.max(...xs) - x0)) / 2 + k * (p[0] - x0), (H - k * (Math.max(...ys) - y0)) / 2 + k * (p[1] - y0)]);
+    x.lineCap = "round";
+    for (const hidden of [true, false]) for (const [i, j, vis] of B.E) {
+      if (vis === hidden) continue;
+      x.strokeStyle = hidden ? "#9aa1ab" : "#1d2026"; x.lineWidth = hidden ? 1.6 : 3; x.setLineDash(hidden ? [8, 7] : []);
+      x.beginPath(); x.moveTo(...P[i]); x.lineTo(...P[j]); x.stroke();
+    }
+    x.setLineDash([]);
+  }
+  function smpSync() {
+    const el = $("sample");
+    el.hidden = !SMP.on; el.classList.toggle("big", SMP.big);
+    $("smpBtn").setAttribute("aria-pressed", SMP.on);
+    const showRef = SMP.ref && !!S.ref;
+    $("smpRef").hidden = !S.ref; $("smpRef").textContent = showRef ? "Образец" : "Мой референс";
+    $("smpCv").hidden = showRef; $("smpImg").hidden = !showRef; if (showRef) $("smpImg").src = S.ref;
+    for (const id of ["smpPrev", "smpRnd", "smpNext", "smpSeed"]) $(id).disabled = showRef;
+    $("smpNote").textContent = showRef ? "референс; проверяется только твой рисунок" : `${S.intent === "box" ? "коробка" : "куб"} № ${SMP.seed}; проверяется только твой рисунок`;
+    if (document.activeElement !== $("smpSeed")) $("smpSeed").value = SMP.seed;
+    if (SMP.x !== null) { el.style.left = SMP.x + "px"; el.style.top = SMP.y + "px"; el.style.right = el.style.bottom = "auto"; }
+    if (SMP.on && !showRef) drawSample();
+    saveSmp();
+  }
+  const smpSet = (n) => { SMP.seed = Math.min(999999, Math.max(1, Math.floor(n) || 1)); smpSync(); };
+  $("smpBtn").onclick = () => { SMP.on = !SMP.on; smpSync(); };
+  $("smpClose").onclick = () => { SMP.on = false; smpSync(); };
+  $("smpPrev").onclick = () => smpSet(SMP.seed > 1 ? SMP.seed - 1 : 999999);
+  $("smpNext").onclick = () => smpSet(SMP.seed < 999999 ? SMP.seed + 1 : 1);
+  $("smpRnd").onclick = () => smpSet(1 + Math.floor(Math.random() * 999999));
+  $("smpSeed").onchange = (e) => smpSet(+e.target.value);
+  $("smpRef").onclick = () => { SMP.ref = !SMP.ref; smpSync(); };
+  $("smpCv").onclick = $("smpImg").onclick = () => { SMP.big = !SMP.big; smpSync(); };
+  (() => {
+    // окошко можно перетащить за заголовок
+    const el = $("sample"), hd = $("smpHead"); let d = null;
+    hd.onpointerdown = (e) => { if (e.target.closest("button")) return; const r = el.getBoundingClientRect(); d = [e.clientX - r.left, e.clientY - r.top]; hd.setPointerCapture(e.pointerId); };
+    hd.onpointermove = (e) => { if (!d) return; SMP.x = Math.max(0, Math.min(innerWidth - 80, e.clientX - d[0])); SMP.y = Math.max(0, Math.min(innerHeight - 40, e.clientY - d[1])); el.style.left = SMP.x + "px"; el.style.top = SMP.y + "px"; el.style.right = el.style.bottom = "auto"; };
+    hd.onpointerup = () => { if (d) saveSmp(); d = null; };
+  })();
   // управление
   $("slotRef").onclick = () => { S.slot = "ref"; ui(); status("Следующая картинка (⌘V) станет референсом."); };
   $("slotDrw").onclick = () => { S.slot = "drw"; ui(); status("Следующая картинка (⌘V) станет твоим рисунком."); };
   $("refSlot").onclick = () => { S.slot = "ref"; ui(); };
   $("drwSlot").onclick = (e) => { if (!S.drw) { S.slot = "drw"; ui(); } };
   const canCheck = () => (S.mode === "draw" ? S.strokes.length > 0 : !!S.drw);
-  document.querySelectorAll("[data-intent]").forEach((b) => (b.onclick = () => { S.intent = b.dataset.intent; save(); ui(); if (canCheck()) analyze(); }));
+  document.querySelectorAll("[data-intent]").forEach((b) => (b.onclick = () => { S.intent = b.dataset.intent; save(); ui(); smpSync(); if (canCheck()) analyze(); }));
   document.querySelectorAll("[data-strict]").forEach((b) => (b.onclick = () => { S.strict = b.dataset.strict; save(); ui(); if (canCheck()) analyze(); }));
   $("again").onclick = () => { S.useAnchors = false; analyze(); };
   // опорные рёбра: щелчок по рисунку — ближайшая найденная линия (любого предмета листа)
@@ -421,7 +1011,7 @@
     const f = [...(e.clipboardData || {}).items || []].find((x) => x.type.startsWith("image/"));
     if (f) { e.preventDefault(); readFile(f.getAsFile()); }
   });
-  ["dragover", "drop"].forEach((ev) => window.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop") { const slot = e.target.closest("#refSlot") ? "ref" : e.target.closest("#drwSlot") ? "drw" : S.slot; S.slot = slot; [...e.dataTransfer.files].forEach(readFile); } }));
+  ["dragover", "drop"].forEach((ev) => window.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" && S.mode === "draw" && S.editing && e.target.closest("#drwSlot")) { const f = [...e.dataTransfer.files].find((x) => x.type.startsWith("image/")); if (f) { const r = new FileReader(); r.onload = () => setUnder(r.result); r.readAsDataURL(f); } return; } if (ev === "drop") { const slot = e.target.closest("#refSlot") ? "ref" : e.target.closest("#drwSlot") ? "drw" : S.slot; S.slot = slot; [...e.dataTransfer.files].forEach(readFile); } }));
   // приложение, запущенное ярлыком, выключается само, когда страницы давно нет: даём знать, что она открыта
   function gone() { $("off").hidden = false; status("Приложение выключено."); }
   const ping = () => fetch("/ping", { cache: "no-store" }).then(() => ($("off").hidden = true)).catch(gone);
@@ -429,7 +1019,7 @@
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && ping());
   window.addEventListener("focus", ping);
   $("quit").onclick = () => fetch("/quit", { method: "POST" }).finally(gone);
-  ui(); status("Вставь рисунок (⌘V) или нажми «Рисовать здесь». Референс — по желанию.");
+  ui(); smpSync(); status("Вставь рисунок (⌘V) или нажми «Рисовать здесь». Референс — по желанию.");
 })();
 </script>
 </body>

@@ -51,11 +51,16 @@ class Drawing:
     raw: list = None  # все найденные линии, и короткие (для деления листа на предметы)
 
 
+DASH_MAX = float(os.environ.get("SK_DASH_MAX", "0.06"))
+FRONTAL_STARTS = os.environ.get("SK_FRONTAL", "1") == "1"  # начала для фронтального вида (frontal_frames)
+
+
 def join_dashes(lines: list, size: float) -> list:
     """Пунктир — россыпь коротких кусков на одной прямой: каждый короче порога и отбрасывался, и невидимое ребро
-    терялось. Куски короче 6% рисунка, лежащие на одной прямой (поворот до 4°, в сторону до 0,8%) с промежутками
-    до 5% рисунка, сшиваются в одну линию, если их хотя бы три."""
-    short = [l for l in lines if l["len"] < 0.06 * size]
+    терялось. Куски короче DASH_MAX рисунка, лежащие на одной прямой (поворот до 4°, в сторону до 0,8%) с промежутками
+    до 5% рисунка, сшиваются в одну линию, если их хотя бы три; сами куски отдельными линиями больше не считаются
+    (порог 12% пробовали — не лучше, HISTORY.md этап 28)."""
+    short = [l for l in lines if l["len"] < DASH_MAX * size]
     used = set()
     out = []
     order = sorted(range(len(short)), key=lambda i: -short[i]["len"])
@@ -100,6 +105,8 @@ def join_dashes(lines: list, size: float) -> list:
         t = (Q - c0) @ u
         a, b = c0 + u * t.min(), c0 + u * t.max()
         used.update(chain)
+        for k in chain:
+            short[k]["in_dash"] = True  # кусок вошёл в пунктир: отдельной линией его больше нет
         out.append({"a": a, "b": b, "len": float(np.linalg.norm(b - a)), "d": b - a, "rms": 0.0, "n": len(chain), "support": float(sum(short[k]["len"] for k in chain)), "dashed": True})
     return out
 
@@ -110,9 +117,25 @@ def load(path: str) -> Drawing:
     pts = np.array([p for l in det["lines"] for p in (l["a"], l["b"])]) if det["lines"] else np.zeros((2, 2))
     size = float(np.hypot(*np.ptp(pts, 0))) or 1.0
     det["lines"] = det["lines"] + join_dashes(det["lines"], size)
-    lines = [l for l in det["lines"] if l["len"] >= max(12.0, 0.03 * size)]
+    lines = [l for l in det["lines"] if l["len"] >= max(12.0, 0.03 * size) and not l.get("in_dash")]
     dt = cv2.distanceTransform((1 - ink).astype(np.uint8), cv2.DIST_L2, 3)
+    mark_dashed(lines, dt)
     return Drawing(path, lines, ink, dt, size, (pts.max(0) + pts.min(0)) / 2, ink.shape, det["lines"])
+
+
+def mark_dashed(lines: list, dt):
+    """Пунктир, который распознавание уже склеило в одну длинную линию: тушь вдоль неё с регулярными пропусками —
+    покрыто 60–92% длины, пропуск через каждые 12–40 px. Помечается dashed (это не «рваный» штрих грубого наброска:
+    его разрывы редкие и неровные; «Авто»-строгость пунктир не считает, HISTORY.md этап 28)."""
+    for l in lines:
+        if l.get("dashed") or l["len"] < 24:
+            continue
+        t = np.linspace(0.03, 0.97, max(20, int(l["len"] / 1.5)))
+        q = l["a"] + (l["b"] - l["a"]) * t[:, None]
+        on = sample_dt(dt, q) <= 1.2
+        gaps = int(np.sum(on[:-1] & ~on[1:]))
+        if gaps >= 2 and 0.6 <= on.mean() <= 0.92 and 12 <= l["len"] / gaps <= 40:
+            l["dashed"] = True
 
 
 OBJ_SEP = "::obj"  # путь предмета на листе: «файл::objK»
@@ -338,6 +361,19 @@ def polyhedron(x, spec: Spec):
         faces = clip(faces, a, b)
         k += m
     return faces
+
+
+def edges3d(x, spec: Spec) -> list:
+    """Рёбра предмета в его собственных координатах (для 3D-вида на странице)."""
+    E: dict = {}
+    for _, poly in polyhedron(x, spec):
+        for k in range(len(poly)):
+            p0, p1 = poly[k], poly[(k + 1) % len(poly)]
+            if np.linalg.norm(p1 - p0) < 1e-9:
+                continue
+            ka, kb = tuple(np.round(p0, 7)), tuple(np.round(p1, 7))
+            E.setdefault((ka, kb) if ka <= kb else (kb, ka), [p0.tolist(), p1.tolist()])
+    return list(E.values())
 
 
 def project(x, spec: Spec):
@@ -806,10 +842,51 @@ def frame_start(D: Drawing, R, f, p):
     return x
 
 
+def frontal_frames(D: Drawing) -> list:
+    """Начала для фронтального вида (грань к зрителю, одноточечная перспектива): горизонтальные и вертикальные рёбра
+    параллельны (их точки схода в бесконечности), остальные сходятся в одну точку — она же центр взгляда. Тройки
+    направлений по точкам схода такой вид находят плохо (две точки — в бесконечности), и подгонка застревает в
+    «тонкой коробке» по внешнему прямоугольнику. Поворот — по средним горизонтали и вертикали, ось вглубь — на точку
+    схода остальных линий; центр взгляда — в ней и на полпути к ней от середины рисунка, три объектива."""
+    L = [l for l in D.lines if l["len"] >= 0.04 * D.size]
+    if len(L) < 6:
+        return []
+    ang = np.array([np.degrees(np.arctan2(l["d"][1], l["d"][0])) % 180 for l in L])
+    w = np.array([l["len"] for l in L])
+    hz = (ang < 12) | (ang > 168)
+    vt = np.abs(ang - 90) < 12
+    rest = ~(hz | vt)
+    if hz.sum() < 2 or vt.sum() < 2 or rest.sum() < 2:
+        return []
+    segs = np.array([np.r_[l["a"], l["b"]] for l, m in zip(L, rest) if m], float)
+    v = vp_fit(segs, w[rest])
+    if abs(v[2]) < 1e-9:
+        return []
+    vp = v[:2] / v[2]
+    if np.linalg.norm(vp - D.center) > 3 * D.size:
+        return []
+    # горизонталь — средний (по длине) наклон почти горизонтальных линий
+    h = np.radians(np.average(np.where(ang[hz] > 90, ang[hz] - 180, ang[hz]), weights=w[hz]))
+    out = []
+    for pp in (vp, (vp + D.center) / 2):
+        for fm in (1.2, 2.0, 3.5):
+            f = fm * D.size
+            z = np.r_[(vp - pp) / f, 1.0]
+            z /= np.linalg.norm(z)
+            hx = np.r_[np.cos(h), np.sin(h), 0.0]
+            x = hx - (hx @ z) * z
+            x /= np.linalg.norm(x)
+            y = np.cross(z, x)
+            out.append((np.column_stack([x, y, z]), f, pp.copy()))
+    return out
+
+
 def starts(D: Drawing):
     """Начала: тройки направлений, которым подчиняется больше всего линий (устойчиво к линиям среза), затем
     три направления по всем линиям при трёх фокусах и с поворотами на ±15°, и все тройки из четырёх."""
     out = [frame_start(D, R, f, p) for _, R, f, p in frames(D)]
+    if FRONTAL_STARTS:
+        out += [frame_start(D, R, f, p) for R, f, p in frontal_frames(D)]
     triples = []
     f3 = fit_k(D.lines, 3)
     if f3:
@@ -1140,7 +1217,28 @@ STRICTNESS = {
     # грубый набросок: дрожь одиночного штриха — до 4°; тревог вдвое меньше ценой части находок (HISTORY.md, этап 24)
     "rough": dict(T=0.03, a=1.3, th=4.0, b=0.75),
 }
-STRICT = os.environ.get("SK_STRICT", "sketch")  # «auto» разрешается в analyze_drawing (style.py)
+STRICT = os.environ.get("SK_STRICT", "sketch")
+
+
+def blend(table: dict, strict):
+    """Значение для строгости: ступень («clean» / «sketch» / «rough») — как есть; плавная «s:x» (0 — аккуратный,
+    1 — набросок, 2 — грубый) — между соседними ступенями по прямой. Числа и кортежи чисел."""
+    if isinstance(strict, str) and strict.startswith("s:"):
+        x = min(max(float(strict[2:]), 0.0), 2.0)
+        lo, hi = ("clean", "sketch") if x <= 1 else ("sketch", "rough")
+        t = x if x <= 1 else x - 1
+        a, b = table[lo], table[hi]
+        if isinstance(a, tuple):
+            return tuple(u + (v - u) * t for u, v in zip(a, b))
+        return a + (b - a) * t
+    return table.get(strict, table["sketch"])
+
+
+def strict_params(strict) -> dict:
+    """Допуски «неверной линии» для строгости (STRICTNESS; плавная — между ступенями)."""
+    if isinstance(strict, str) and strict.startswith("s:"):
+        return {k: blend({n: STRICTNESS[n][k] for n in STRICTNESS}, strict) for k in STRICTNESS["sketch"]}
+    return STRICTNESS.get(strict, STRICTNESS["sketch"])  # «auto» разрешается в analyze_drawing (style.py)
 EXTRA = float(os.environ.get("SK_EXTRA", "2"))  # линия дальше стольких допусков от всех рёбер — «лишняя»
 
 
@@ -1156,7 +1254,7 @@ def bad_lines(D: Drawing, A, B, strict: str | None = None, skip=frozenset()):
     ребро приходится несколько штрихов, случайный разброс у них разный, а ошибка сдвигает их одинаково. Вынос за
     угол — приём рисования, а не ошибка: рёбра модели удлиняются на OVERSHOOT размера рисунка. Короткий хвостик
     у самого угла и склейка двух рёбер на одной прямой — не ошибки."""
-    P = STRICTNESS.get(strict or STRICT, STRICTNESS["sketch"])
+    P = strict_params(strict or STRICT)
     size = D.size
     tol0 = max(5.0, 0.025 * size)
     tol = max(5.0, P["T"] * size)
@@ -1583,6 +1681,8 @@ def report(D: Drawing, out: dict, x, spec: Spec, spec_c: Spec, cost, cost_c, xc,
         cube_worse=float(worse),
         cube_gain=float(gain),
         cube_model=cube,
+        edges3d=edges3d(x, spec),
+        t=list(map(float, unpack(x, spec)[2])),
         cost=cost,
         cost_cube=cost_c,
         dims=d.tolist(),
@@ -1673,7 +1773,7 @@ def analyze_vps(D: Drawing, strict, out: dict) -> dict:
     if H is None:
         out["error"] = "no-fit"
         return out
-    tol = VP_TOL.get(strict or STRICT, VP_TOL["sketch"])
+    tol = blend(VP_TOL, strict or STRICT)
     bad, off = [], []
     for k, l in enumerate(D.lines):
         if l["len"] < 0.04 * D.size:
@@ -1723,8 +1823,32 @@ def unexplained_share(r: dict) -> float:
 
 
 AUTO_TYPE = os.environ.get("SK_AUTO_TYPE", "1") == "1"  # «не знаю»: одна форма → несколько коробок → только точки схода
+AUTO_BOX = os.environ.get("SK_AUTO_BOX", "1") == "1"  # «не знаю»: коробка с ошибками, а не срез, если коробка почти объясняет
+AUTO_BOX_MAX = int(os.environ.get("SK_AUTO_BOX_MAX", "4"))  # …отметив не больше стольких линий
 AUTO_U1 = float(os.environ.get("SK_AUTO_U1", "0.25"))  # одна форма не объясняет больше такой доли линий — пробовать несколько
 AUTO_U2 = float(os.environ.get("SK_AUTO_U2", "0.2"))  # и несколько коробок не объясняют — сцена: только точки схода
+
+
+CUBE_K = [float(v) for v in os.environ.get("SK_CUBE_K", "0.5,0.7,1.4").split(",") if v]
+
+
+def fit_cube(D: Drawing, x, spec_c: Spec):
+    """Куб с той же камерой, что модель x. Ещё — от камер с другим объективом: фокус и расстояние до предмета
+    умножены на одно число, ближняя грань на картинке та же, а перспектива сильнее или слабее. У фронтального
+    вида (грань к зрителю) глубину по рисунку не измерить: брусок при одном объективе — это куб при другом, и
+    подгонка от одного начала застревает в бруске (ложное «не куб»; замер: фронтальные кубы)."""
+    Fc = Fit(D, spec_c)
+    best = Fc.run(x.copy(), stages=(None,))
+    for k in CUBE_K:
+        x0 = x.copy()
+        x0[8] += np.log(k)
+        x0[5:8] = x0[5:8] * k
+        if project(x0, spec_c) is None:
+            continue
+        xc, c = Fc.run(x0, stages=(None,))
+        if c < best[1] and project(xc, spec_c) is not None:
+            best = (xc, c)
+    return best
 
 
 def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None, _stage=0, _auto=True) -> dict:
@@ -1756,7 +1880,7 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         from sketch3d import style
 
         strict, p_sk = style.level(D)
-        out["strict_auto"] = {"level": strict, "p_sketch": p_sk}
+        out["strict_auto"] = {"level": style.level_name(strict), "p_sketch": p_sk, "value": strict}
     if intent == "vps":
         return analyze_vps(D, strict, out)
     inits = starts(D)
@@ -1780,11 +1904,24 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         out["error"] = "no-fit"
         return out
     x, cost, spec = mb
+    if intent == "auto" and AUTO_BOX and spec.cuts and not anchors and D.path in BEST_BASE:
+        # «не знаю»: срез объясняет рисунок лучше, но и простая коробка объясняет его, отметив лишь несколько линий.
+        # Чаще это неточный угол куба или коробки, чем задуманный срез: ответ — коробка с ошибками, срез — подсказкой
+        # (иначе срез «съедает» ошибку угла; замер: фронтальные кубы и пример на странице)
+        xb, _, sb = BEST_BASE[D.path]
+        prb = project(xb, sb)
+        if prb is not None and len(bad_lines(D, prb[0], prb[1], strict)) <= AUTO_BOX_MAX:
+            rb = analyze_drawing(D, cuts, False, strict, "box", anchors, _stage, _auto=False)
+            prc = project(x, spec)
+            if "A" in rb and prc is not None:
+                rb["alt_cut"] = {"kind": spec.kind(x), "A": prc[0].tolist(), "B": prc[1].tolist(), "visible": prc[2].tolist()}
+                rb["intent"] = "auto"
+                if "strict_auto" in out:
+                    rb["strict_auto"] = out["strict_auto"]
+                return rb
     # куб: та же форма (с тем же срезом), но равные рёбра; начало — от найденной модели
     spec_c = Spec(True, spec.cuts)
-    Fc = Fit(D, spec_c)
-    xc0 = x.copy()
-    xc, cost_c = Fc.run(xc0, stages=(None,))
+    xc, cost_c = fit_cube(D, x, spec_c)
     anchor_info = None
     if anchors:
         # опорные рёбра: сначала — согласованы ли они сами; затем весь рисунок — относительно них
@@ -1886,7 +2023,9 @@ def render(path: str, r: dict, out: str):
                 cv2.line(vis, tuple(np.round(p0).astype(int)), tuple(np.round(p1).astype(int)), (60, 170, 60), 2 if v else 1, cv2.LINE_AA)
         for b in o["bad"]:
             cv2.line(vis, tuple(np.round(b["a"]).astype(int)), tuple(np.round(b["b"]).astype(int)), (40, 40, 220), 3, cv2.LINE_AA)
-        txt = f"{o.get('kind', '')}  {'NOT A CUBE ' if o.get('not_cube') else ''}{':'.join(f'{x / min(o['dims']):.2f}' for x in sorted(o['dims']))}  bad {len(o['bad'])}"
+        dims = sorted(o["dims"])
+        ratio = ":".join(f"{x / dims[0]:.2f}" for x in dims)
+        txt = f"{o.get('kind', '')}  {'NOT A CUBE ' if o.get('not_cube') else ''}{ratio}  bad {len(o['bad'])}"
         org = (12, 28 + 26 * k) if "bbox" not in o else (int(o["bbox"][0][0]), max(16, int(o["bbox"][0][1]) - 8))
         cv2.putText(vis, txt, org, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (40, 40, 180), 1, cv2.LINE_AA)
     cv2.imwrite(out, vis)

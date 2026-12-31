@@ -133,7 +133,7 @@ def check(D, spec, anchors, starts, x_guess=None, strict="sketch"):
     Возвращает (x для разбора рисунка или None, сведения об опоре для объяснений)."""
     anchors = [k for k in dict.fromkeys(anchors) if 0 <= k < len(D.lines)]
     info = {"lines": anchors, "valid": False, "variants": [], "used": anchors}
-    tol = TOL.get(strict, TOL["sketch"])
+    tol = core.blend(TOL, strict)
     if not anchors:
         return None, info
     st = list(starts) + ([x_guess] if x_guess is not None else [])
@@ -322,7 +322,7 @@ def check_multi(D, K, x, anchors, strict="sketch", free_bad=None):
     Возвращает (x по опоре, сведения как у check, подгонка MultiFit с опорой)."""
     anchors = [k for k in dict.fromkeys(anchors) if 0 <= k < len(D.lines)]
     info = {"lines": anchors, "valid": False, "variants": [], "used": anchors, "by_direction": True}
-    tol = TOL.get(strict, TOL["sketch"])
+    tol = core.blend(TOL, strict)
     g0 = np.asarray(x[:6], float)
 
     def whole(used, nfev=100):
