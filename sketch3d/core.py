@@ -51,11 +51,15 @@ class Drawing:
     raw: list = None  # все найденные линии, и короткие (для деления листа на предметы)
 
 
+DASH_MAX = float(os.environ.get("SK_DASH_MAX", "0.06"))
+
+
 def join_dashes(lines: list, size: float) -> list:
     """Пунктир — россыпь коротких кусков на одной прямой: каждый короче порога и отбрасывался, и невидимое ребро
-    терялось. Куски короче 6% рисунка, лежащие на одной прямой (поворот до 4°, в сторону до 0,8%) с промежутками
-    до 5% рисунка, сшиваются в одну линию, если их хотя бы три."""
-    short = [l for l in lines if l["len"] < 0.06 * size]
+    терялось. Куски короче DASH_MAX рисунка, лежащие на одной прямой (поворот до 4°, в сторону до 0,8%) с промежутками
+    до 5% рисунка, сшиваются в одну линию, если их хотя бы три; сами куски отдельными линиями больше не считаются
+    (порог 12% пробовали — не лучше, HISTORY.md этап 28)."""
+    short = [l for l in lines if l["len"] < DASH_MAX * size]
     used = set()
     out = []
     order = sorted(range(len(short)), key=lambda i: -short[i]["len"])
@@ -100,6 +104,8 @@ def join_dashes(lines: list, size: float) -> list:
         t = (Q - c0) @ u
         a, b = c0 + u * t.min(), c0 + u * t.max()
         used.update(chain)
+        for k in chain:
+            short[k]["in_dash"] = True  # кусок вошёл в пунктир: отдельной линией его больше нет
         out.append({"a": a, "b": b, "len": float(np.linalg.norm(b - a)), "d": b - a, "rms": 0.0, "n": len(chain), "support": float(sum(short[k]["len"] for k in chain)), "dashed": True})
     return out
 
@@ -110,9 +116,25 @@ def load(path: str) -> Drawing:
     pts = np.array([p for l in det["lines"] for p in (l["a"], l["b"])]) if det["lines"] else np.zeros((2, 2))
     size = float(np.hypot(*np.ptp(pts, 0))) or 1.0
     det["lines"] = det["lines"] + join_dashes(det["lines"], size)
-    lines = [l for l in det["lines"] if l["len"] >= max(12.0, 0.03 * size)]
+    lines = [l for l in det["lines"] if l["len"] >= max(12.0, 0.03 * size) and not l.get("in_dash")]
     dt = cv2.distanceTransform((1 - ink).astype(np.uint8), cv2.DIST_L2, 3)
+    mark_dashed(lines, dt)
     return Drawing(path, lines, ink, dt, size, (pts.max(0) + pts.min(0)) / 2, ink.shape, det["lines"])
+
+
+def mark_dashed(lines: list, dt):
+    """Пунктир, который распознавание уже склеило в одну длинную линию: тушь вдоль неё с регулярными пропусками —
+    покрыто 60–92% длины, пропуск через каждые 12–40 px. Помечается dashed (это не «рваный» штрих грубого наброска:
+    его разрывы редкие и неровные; «Авто»-строгость пунктир не считает, HISTORY.md этап 28)."""
+    for l in lines:
+        if l.get("dashed") or l["len"] < 24:
+            continue
+        t = np.linspace(0.03, 0.97, max(20, int(l["len"] / 1.5)))
+        q = l["a"] + (l["b"] - l["a"]) * t[:, None]
+        on = sample_dt(dt, q) <= 1.2
+        gaps = int(np.sum(on[:-1] & ~on[1:]))
+        if gaps >= 2 and 0.6 <= on.mean() <= 0.92 and 12 <= l["len"] / gaps <= 40:
+            l["dashed"] = True
 
 
 OBJ_SEP = "::obj"  # путь предмета на листе: «файл::objK»

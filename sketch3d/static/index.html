@@ -179,6 +179,7 @@
         <label class="btn" id="underBtn" title="Картинка под листом, чтобы обвести (в разбор не попадает). Можно и перетащить файл на лист">Подложка…<input id="underFile" type="file" accept="image/*" hidden></label>
         <button id="underOff" title="Убрать подложку" hidden>×</button>
         <button id="example" title="Куб с ошибкой — посмотреть, как выглядит разбор">Пример</button>
+        <button id="savePng" title="Скачать рисунок с листа картинкой (PNG)">PNG</button>
       </div>
       <button id="edit" title="Вернуться к рисунку и дорисовать">Дорисовать</button>
       <button id="check" class="go" title="Разобрать рисунок (Enter)">Разобрать</button>
@@ -239,6 +240,7 @@
     $("wipe").disabled = !S.editing || !S.strokes.length || S.busy;
     $("underOff").hidden = !S.under;
     $("example").disabled = S.busy;
+    $("savePng").disabled = !S.strokes.length;
     $("edit").hidden = S.editing;
     $("check").disabled = !S.strokes.length || S.busy;
     $("again").disabled = !(S.drw || (drawing && S.strokes.length)) || S.busy;
@@ -582,6 +584,10 @@
   $("underOff").onclick = () => setUnder(null);
   $("example").onclick = () => { if (S.mode !== "draw" || !S.editing) startDrawing(); remember(); S.strokes = exampleStrokes(); saveStrokes(); draw(); analyze(); };
   $("edit").onclick = () => startDrawing();
+  $("savePng").onclick = () => {
+    const a = document.createElement("a");
+    a.href = exportPad(); a.download = `куб-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.png`; a.click();
+  };
   $("check").onclick = () => { S.useAnchors = false; analyze(); };
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && (!$("jModal").hidden || !$("m3d").hidden)) return ($("jModal").hidden = $("m3d").hidden = true);
