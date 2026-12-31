@@ -40,6 +40,7 @@ try {
   }
   console.log("Рисование в приложении");
   await pg.click("#drawMode");
+  await pg.evaluate(() => document.querySelector('[data-intent="cube"]').click());
   ok(!!(await pg.$("#pad")), "«Рисовать здесь» открывает лист");
   ok(await pg.$eval("#refCard", (e) => getComputedStyle(e).display === "none"), "без референса лист на всю ширину");
   const box = await (await pg.$("#pad")).boundingBox();
@@ -62,6 +63,7 @@ try {
   const st = await pg.textContent("#status"), titles = await pg.$$eval("#issues h3", (x) => x.map((e) => e.textContent));
   ok(st.startsWith("ошибок нет"), `правильный куб — ошибок нет (${st})`);
   ok(titles.some((t) => /Форма: куб/.test(t)), "форма — куб");
+  ok(titles.some((t) => /Мерка пропорций куба: все рёбра верны/.test(t)), "мерка пропорций: у правильного куба все рёбра верны");
   ok(titles.some((t) => /Строгость: набросок \(рисунок на странице\)/.test(t)), "строгость для рисунка на странице — набросок");
   // балл и журнал
   const score = +(await pg.textContent("#scoreNum"));

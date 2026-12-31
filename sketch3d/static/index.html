@@ -408,6 +408,15 @@
           for (const [a, b] of m.box || []) svg += seg(a, b, "", `stroke="#13a36a" stroke-width="${1.8 * sw}" stroke-dasharray="${8 * sw} ${5 * sw}" opacity="0.75"`);
           for (const [a, b] of m.boxh || []) svg += seg(a, b, "", `stroke="#13a36a" stroke-width="${1 * sw}" stroke-dasharray="${4 * sw} ${4 * sw}" opacity="0.6"`);
         }
+        if (sel === i && m.meter) {
+          // мерка пропорций: отметка поперёк ребра — где оно должно кончаться
+          for (const q of m.meter) {
+            const dx = q.b[0] - q.a[0], dy = q.b[1] - q.a[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L, col = q.ok ? "#2e8b57" : "#d9822b";
+            svg += seg(q.a, q.b, "", `stroke="${col}" stroke-width="${1.6 * sw}" stroke-dasharray="${3 * sw} ${3 * sw}" opacity="0.9"`);
+            svg += seg([q.b[0] - nx * 9 * sw, q.b[1] - ny * 9 * sw], [q.b[0] + nx * 9 * sw, q.b[1] + ny * 9 * sw], "", `stroke="${col}" stroke-width="${3 * sw}" stroke-linecap="round"`);
+            svg += `<text x="${q.b[0] + nx * 14 * sw}" y="${q.b[1] + ny * 14 * sw}" font-size="${10 * sw}" font-family="-apple-system,sans-serif" font-weight="600" fill="${col}" paint-order="stroke" stroke="#fff" stroke-width="${3 * sw}">${esc(q.text)}</text>`;
+          }
+        }
         if (S.layers.fix) {
           for (const [a, b] of m.fix || []) svg += seg(a, b, "", `stroke="${i.kind === "missing" ? "#d9822b" : "#13a36a"}" stroke-width="${2.6 * sw}" stroke-dasharray="${8 * sw} ${5 * sw}" opacity="${op}"`);
           for (const [a, b] of m.arrow || []) svg += seg(a, b, "", `stroke="#d23c3c" stroke-width="${2.4 * sw}" marker-end="url(#arR)" opacity="${op}"`);

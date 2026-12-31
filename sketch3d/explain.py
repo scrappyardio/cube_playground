@@ -76,6 +76,39 @@ def _auto_note(r: dict) -> list[dict]:
     return [{"sev": 0, "kind": "auto_type", "title": title, "text": t + " Если это не так — выбери, что нарисовано, вручную.", "marks": {}}]
 
 
+def _meter(r: dict):
+    """Мерка пропорций куба: три ребра из ближнего угла (ближайшая к камере вершина) — где каждое должно кончаться,
+    чтобы получился настоящий куб с тем же взглядом (куб — та же камера, cube_model). Отметка: «укороти / продли на N% —
+    до сюда» или «✓ верно» (в пределах 6%)."""
+    cm = r.get("cube_model")
+    if not cm or "R" not in r or len(r.get("P", [])) != 8 or len(cm.get("P", [])) != 8:
+        return None
+    P, Pc = np.array(r["P"]), np.array(cm["P"])
+    R, t, f, p = np.array(r["R"]), np.array(r["t"]), float(r["f"]), np.array(r["p"])
+    d = np.array(r["dims"])
+    # глубина каждой вершины: 3D-углы бруска в камере, сопоставленные с вершинами на картинке
+    C = np.array([[sx * d[0] / 2, sy * d[1] / 2, sz * d[2] / 2] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]) @ R.T + t
+    if (C[:, 2] <= 0).any():
+        return None
+    proj = f * C[:, :2] / C[:, 2:] + p
+    z = np.array([C[int(np.argmin(np.linalg.norm(proj - q, axis=1))), 2] for q in P])
+    n = int(np.argmin(z))
+    idx = lambda q: int(np.argmin(np.linalg.norm(P - q, axis=1)))  # noqa: E731
+    nb = sorted({j for a, b in zip(r["A"], r["B"]) for i, j in [(idx(np.array(a)), idx(np.array(b))), (idx(np.array(b)), idx(np.array(a)))] if i == n and j != n})
+    out = []
+    for j in nb[:3]:
+        e = P[j] - P[n]
+        Lb = float(np.linalg.norm(e))
+        if Lb < 1:
+            continue
+        ratio = float(np.linalg.norm(Pc[j] - Pc[n])) / Lb
+        pct = round(100 * (ratio - 1))
+        ok = abs(pct) <= 6
+        out.append({"a": P[n].tolist(), "b": (P[n] + e * ratio).tolist(), "ok": ok,
+                    "text": "✓ верно" if ok else (f"укороти на {-pct}% — до сюда" if pct < 0 else f"продли на {pct}% — до сюда")})
+    return out or None
+
+
 def _who(axes, line) -> str:
     """«Оранжевое» и т. п. — цвет направления линии, если оно понятно."""
     j = axes[line][0] if 0 <= line < len(axes) else -1
@@ -296,6 +329,14 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
             Ac, Bc = np.array(cm["A"]), np.array(cm["B"])
             marks = {"draw": [b["line"] for b in cm["bad"]], "fix": [_seg(a, b) for a, b in zip(Ac, Bc)]}
             how = "Зелёный пунктир — куб при той же перспективе; красным — линии, которые с ним расходятся."
+        meter = _meter(r)
+        if meter:
+            marks = {**marks, "meter": meter}
+            bad_m = [m for m in meter if not m["ok"]]
+            out.append({"sev": 0, "kind": "meter", "title": "Мерка пропорций куба" + ("" if bad_m else ": все рёбра верны"),
+                        "text": "Отметки на трёх рёбрах от ближнего угла: где каждое должно кончаться, чтобы получился настоящий куб "
+                        "с тем же взглядом. «✓ верно» — ребро в пределах 6%. Щёлкни, чтобы увидеть отметки на рисунке.",
+                        "marks": {"meter": meter}})
         if r.get("not_cube"):
             out.append({"sev": 2, "kind": "cube", "title": f"Не куб: рёбра одного направления длиннее на {pct}%", "text": "Если восстановить предмет по перспективе, рёбра одного направления заметно длиннее остальных — получается брусок, а не куб. Укороти их (или удлини остальные). " + how, "marks": marks})
         elif r.get("cube_slight", ratio >= SLIGHT and r.get("cube_worse", 0) >= 2):
