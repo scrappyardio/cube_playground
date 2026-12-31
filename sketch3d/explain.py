@@ -140,6 +140,9 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
                 f"{shape}, восстановленный по твоим линиям при одной камере. Все замечания — относительно него. Если понято не так, "
                 "выбери вверху, что нарисовано.", "marks": {}})
     axes = line_axes(r)
+    vis_e, vis_p = r.get("visible") or [], r.get("P_visible") or []
+    hid = lambda b: "Невидимое " if 0 <= b.get("edge", -1) < len(vis_e) and not vis_e[b["edge"]] else ""  # noqa: E731
+    hidden_v = lambda v: 0 <= v < len(vis_p) and not vis_p[v]  # noqa: E731
     ac = r.get("alt_cut")
     if ac:
         Aa, Ba = np.array(ac["A"]), np.array(ac["B"])
@@ -172,7 +175,7 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
                 {
                     "sev": 2,
                     "kind": "corner",
-                    "title": f"Угол не на месте — на {round(100 * shift / size)}% размера",
+                    "title": f"{'Невидимый угол' if hidden_v(vi) else 'Угол'} не на месте — на {round(100 * shift / size)}% размера",
                     "text": f"Здесь сходятся {len(group)} {'ребра' if len(group) < 5 else 'рёбер'}, но при этой перспективе угол должен быть в другом "
                     "месте — стрелка показывает куда. Сдвинь угол и проведи рёбра по пунктиру: тогда каждое пойдёт в свою точку схода.",
                     "marks": {
@@ -193,7 +196,8 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
             {
                 "sev": 2 if strong else 1,
                 "kind": "line",
-                "title": (f"{who} ребро повёрнуто на {b['angle']:.0f}°" if rotated else f"{who} ребро в стороне — на {round(100 * b['off'] / size)}% размера")
+                "title": (f"{hid(b)}{who if not hid(b) else who.lower()} ребро повёрнуто на {b['angle']:.0f}°" if rotated
+                          else f"{hid(b)}{who if not hid(b) else who.lower()} ребро в стороне — на {round(100 * b['off'] / size)}% размера")
                 if (who := _who(axes, b["line"])) else (f"Линия повёрнута на {b['angle']:.0f}°" if rotated else f"Линия в стороне от ребра — на {round(100 * b['off'] / size)}% размера"),
                 "text": (f"Рёбра одного цвета должны сходиться в одну точку схода, а это уходит мимо на {b['angle']:.0f}°. " if rotated
                          else "Направление верное, но ребро проведено не там, где его требуют соседние рёбра. ")
