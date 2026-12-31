@@ -77,9 +77,33 @@ def sketchiness(f: dict) -> float:
 
 
 def level(D) -> tuple:
-    """Строгость для рисунка и вероятность «набросок»."""
+    """Строгость для рисунка и вероятность «набросок». Плавная (SMOOTH): «s:0,73» — между ступенями «аккуратный» (0),
+    «набросок» (1) и «грубый» (2), чтобы рисунок у границы ступеней не перескакивал от «нашла ошибку» к «не нашла»."""
     p = sketchiness(features(D))
+    if SMOOTH:
+        return f"s:{smooth_level(p):.3f}", p
     return ("clean" if p < CLEAN_BELOW else "rough" if p > ROUGH_ABOVE else "sketch"), p
+
+
+SMOOTH = os.environ.get("SK_SMOOTH", "1") == "1"
+SMOOTH_W = float(os.environ.get("SK_SMOOTH_W", "3.0"))  # ширина перехода между ступенями, в логитах вероятности
+
+
+def smooth_level(p: float) -> float:
+    """0 — аккуратный, 1 — набросок, 2 — грубый; переходы шириной SMOOTH_W (в логитах) с серединой на границах ступеней
+    CLEAN_BELOW и ROUGH_ABOVE: в середине перехода допуски — средние между ступенями."""
+    p = min(max(p, 1e-9), 1 - 1e-9)
+    z = np.log(p / (1 - p))
+    zc, zr = np.log(CLEAN_BELOW / (1 - CLEAN_BELOW)), np.log(ROUGH_ABOVE / (1 - ROUGH_ABOVE))
+    ramp = lambda z0: float(np.clip((z - z0) / SMOOTH_W + 0.5, 0, 1))  # noqa: E731
+    return ramp(zc) + ramp(zr)
+
+
+def level_name(strict) -> str:
+    """Ближайшая ступень — для текстов («аккуратный рисунок», «набросок», «грубый набросок»)."""
+    if isinstance(strict, str) and strict.startswith("s:"):
+        return ("clean", "sketch", "rough")[int(round(float(strict[2:])))]
+    return strict
 
 
 if __name__ == "__main__":

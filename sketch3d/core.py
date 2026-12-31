@@ -1217,7 +1217,28 @@ STRICTNESS = {
     # грубый набросок: дрожь одиночного штриха — до 4°; тревог вдвое меньше ценой части находок (HISTORY.md, этап 24)
     "rough": dict(T=0.03, a=1.3, th=4.0, b=0.75),
 }
-STRICT = os.environ.get("SK_STRICT", "sketch")  # «auto» разрешается в analyze_drawing (style.py)
+STRICT = os.environ.get("SK_STRICT", "sketch")
+
+
+def blend(table: dict, strict):
+    """Значение для строгости: ступень («clean» / «sketch» / «rough») — как есть; плавная «s:x» (0 — аккуратный,
+    1 — набросок, 2 — грубый) — между соседними ступенями по прямой. Числа и кортежи чисел."""
+    if isinstance(strict, str) and strict.startswith("s:"):
+        x = min(max(float(strict[2:]), 0.0), 2.0)
+        lo, hi = ("clean", "sketch") if x <= 1 else ("sketch", "rough")
+        t = x if x <= 1 else x - 1
+        a, b = table[lo], table[hi]
+        if isinstance(a, tuple):
+            return tuple(u + (v - u) * t for u, v in zip(a, b))
+        return a + (b - a) * t
+    return table.get(strict, table["sketch"])
+
+
+def strict_params(strict) -> dict:
+    """Допуски «неверной линии» для строгости (STRICTNESS; плавная — между ступенями)."""
+    if isinstance(strict, str) and strict.startswith("s:"):
+        return {k: blend({n: STRICTNESS[n][k] for n in STRICTNESS}, strict) for k in STRICTNESS["sketch"]}
+    return STRICTNESS.get(strict, STRICTNESS["sketch"])  # «auto» разрешается в analyze_drawing (style.py)
 EXTRA = float(os.environ.get("SK_EXTRA", "2"))  # линия дальше стольких допусков от всех рёбер — «лишняя»
 
 
@@ -1233,7 +1254,7 @@ def bad_lines(D: Drawing, A, B, strict: str | None = None, skip=frozenset()):
     ребро приходится несколько штрихов, случайный разброс у них разный, а ошибка сдвигает их одинаково. Вынос за
     угол — приём рисования, а не ошибка: рёбра модели удлиняются на OVERSHOOT размера рисунка. Короткий хвостик
     у самого угла и склейка двух рёбер на одной прямой — не ошибки."""
-    P = STRICTNESS.get(strict or STRICT, STRICTNESS["sketch"])
+    P = strict_params(strict or STRICT)
     size = D.size
     tol0 = max(5.0, 0.025 * size)
     tol = max(5.0, P["T"] * size)
@@ -1752,7 +1773,7 @@ def analyze_vps(D: Drawing, strict, out: dict) -> dict:
     if H is None:
         out["error"] = "no-fit"
         return out
-    tol = VP_TOL.get(strict or STRICT, VP_TOL["sketch"])
+    tol = blend(VP_TOL, strict or STRICT)
     bad, off = [], []
     for k, l in enumerate(D.lines):
         if l["len"] < 0.04 * D.size:
@@ -1859,7 +1880,7 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         from sketch3d import style
 
         strict, p_sk = style.level(D)
-        out["strict_auto"] = {"level": strict, "p_sketch": p_sk}
+        out["strict_auto"] = {"level": style.level_name(strict), "p_sketch": p_sk, "value": strict}
     if intent == "vps":
         return analyze_vps(D, strict, out)
     inits = starts(D)
