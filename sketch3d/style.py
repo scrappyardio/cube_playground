@@ -49,7 +49,8 @@ def stroke_groups(L: list, size: float, ang=3.5, dtol=0.012, gap=0.03) -> list:
 
 
 def features(D) -> dict:
-    L = [l for l in D.lines if l["len"] >= 0.04 * D.size]
+    # без пунктира (сшитые куски невидимых рёбер): это не «двойные» и не «рваные» штрихи (HISTORY.md, этап 28)
+    L = [l for l in D.lines if l["len"] >= 0.04 * D.size and not l.get("dashed")]
     if len(L) < 4:
         return {"multi": 0.0, "rms": 0.0, "frag": 0.0, "n": len(L)}
     w = np.array([l["len"] for l in L])
@@ -63,9 +64,9 @@ def features(D) -> dict:
 
 
 # вероятность «нарисовано наброском» — логистическая по доле двойных штрихов и рваности (обучена на 1200 свежих
-# синтетических рисунках, на отложенной половине стиль угадан в 88%; HISTORY.md, этап 25). Тон туши не берётся: он
+# синтетических рисунках, на отложенной половине стиль угадан в 90%; HISTORY.md, этапы 25 и 28). Тон туши не берётся: он
 # зависит от кисти и нажима, а не от аккуратности.
-COEF = (4.82, 1.96, -8.08)
+COEF = (12.3, 1.88, -8.5)
 CLEAN_BELOW = float(os.environ.get("SK_STYLE_CLEAN", "0.3"))
 ROUGH_ABOVE = float(os.environ.get("SK_STYLE_ROUGH", "0.9"))
 
