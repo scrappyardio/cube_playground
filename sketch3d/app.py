@@ -57,13 +57,21 @@ def journal_save(items: list):
 
 
 def journal_op(path: str, payload) -> list:
-    """/journal/add {entry} — добавить (тот же рисунок второй раз не добавляется), /journal/delete {id},
+    """/journal/add {entry} — добавить (тот же рисунок второй раз не добавляется), /journal/update {id, verdict,
+    comment} — отметка «права / ошибается» и комментарий, /journal/delete {id},
     /journal/import {entries} — добавить недостающие. Возвращает весь журнал."""
     with JLOCK:
         items = journal_load()
         ids = {e.get("id") for e in items}
         if path == "/journal/add" and payload.get("entry", {}).get("id") not in ids:
             items.append(payload["entry"])
+        elif path == "/journal/update":
+            # отметка пользователя: права ли программа, и комментарий (что задумано, где ошибка)
+            for e in items:
+                if e.get("id") == payload.get("id"):
+                    for k in ("verdict", "comment"):
+                        if k in payload:
+                            e[k] = payload[k]
         elif path == "/journal/delete":
             items = [e for e in items if e.get("id") != payload.get("id")]
         elif path == "/journal/import":

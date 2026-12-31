@@ -71,6 +71,11 @@
   .entry .sc { font-size:26px; font-weight:700; text-align:center }
   .entry .meta { font-size:12.5px; color:var(--muted) } .entry .meta b { color:var(--ink); font-size:14px }
   .entry .acts { display:flex; flex-direction:column; gap:4px }
+  .entry .verd { display:flex; gap:4px; margin-top:6px; flex-wrap:wrap; align-items:center }
+  .entry .verd button { font-size:12px; padding:3px 8px; border:1px solid var(--line) }
+  .entry .verd button[aria-pressed="true"][data-v="right"] { background:var(--ok); border-color:var(--ok); color:#fff }
+  .entry .verd button[aria-pressed="true"][data-v="wrong"] { background:var(--bad); border-color:var(--bad); color:#fff }
+  .entry .verd input { flex:1; min-width:160px; font:inherit; font-size:12.5px; padding:3px 6px; border:1px solid var(--line); border-radius:6px }
   .sample { position:fixed; right:20px; bottom:20px; width:300px; background:#fff; border:1px solid var(--line); border-radius:12px; box-shadow:0 8px 28px rgba(20,24,30,.18); z-index:7; padding:8px }
   .sample.big { width:600px }
   .sample[hidden], .sample [hidden] { display:none }
@@ -619,6 +624,8 @@
     const entry = { id, t: Date.now(), score: sc.score, grade: sc.grade, summary: sc.summary, intent: S.intent, strict: S.strict, source: S.mode === "draw" ? "pad" : "paste",
       issues: S.res.issues.filter((i) => i.sev >= 1 && i.kind !== "fix_all").slice(0, 3).map((i) => i.title), thumb: await thumb() };
     if (S.mode === "draw") entry.strokes = S.strokes; else entry.drawing = S.drw;
+    // рисовал по образцу — его номер: по нему известно, каким куб должен быть
+    if (SMP.on && !(SMP.ref && S.ref)) entry.sample = { seed: SMP.seed, box: S.intent === "box" };
     await jCall("/journal/add", { entry });
     $("toJournal").textContent = "В журнале ✓"; $("toJournal").disabled = true;
     status("Сохранено в журнал.");
@@ -634,7 +641,9 @@
       o += `<div class="jstats"><div><b>${mean}</b>средний балл последних ${last.length}</div><div><b>${hi}</b>на 90 и выше</div><div><b>${lo}</b>ниже 75</div><div><b>${items.length}</b>всего ${plural(items.length, "рисунок", "рисунка", "рисунков")}</div></div>`;
       o += `<div class="goal${goal ? " ok" : ""}">${goal ? "✓ Стабильно: 8 из 10 последних на 90+ и ни одного ниже 75 — можно двигаться дальше." : `Цель: 8 из 10 последних на 90+ и ни одного ниже 75${last.length < 10 ? ` (нужно ещё ${10 - last.length} ${plural(10 - last.length, "запись", "записи", "записей")})` : ""}.`}</div>`;
       o += items.map((e) => `<div class="entry"><img src="${e.thumb}" alt=""><div class="sc" style="color:${scColor(e.score)}">${e.score}</div>
-        <div class="meta"><b>${esc(e.grade)}</b> · ${new Date(e.t).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}<br>${esc(e.summary || "")}${(e.issues || []).length ? "<br>" + e.issues.map(esc).join("<br>") : ""}</div>
+        <div class="meta"><b>${esc(e.grade)}</b> · ${new Date(e.t).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}${e.sample ? ` · образец № ${e.sample.seed}` : ""}<br>${esc(e.summary || "")}${(e.issues || []).length ? "<br>" + e.issues.map(esc).join("<br>") : ""}
+          <div class="verd" data-id="${e.id}"><button data-v="right" aria-pressed="${e.verdict === "right"}" title="Разбор верный">Программа права</button><button data-v="wrong" aria-pressed="${e.verdict === "wrong"}" title="Разбор неверный: пропустила ошибку или нашла лишнее">Ошибается</button>
+          <input data-c placeholder="Комментарий: что задумано, где ошибка" value="${esc(e.comment || "")}"></div></div>
         <div class="acts"><button data-open="${e.id}">На лист</button><button data-del="${e.id}">Удалить</button></div></div>`).join("");
     }
     $("jBody").innerHTML = o;
@@ -643,6 +652,11 @@
   $("jClose").onclick = () => ($("jModal").hidden = true);
   $("jModal").addEventListener("click", async (e) => {
     if (e.target === $("jModal")) return ($("jModal").hidden = true);
+    const vb = e.target.closest(".verd button[data-v]");
+    if (vb) {
+      const id = vb.parentElement.dataset.id, en = S.journal.find((x) => x.id === id), v = en && en.verdict === vb.dataset.v ? null : vb.dataset.v;
+      await jCall("/journal/update", { id, verdict: v }); jRender(); return;
+    }
     const del = e.target.closest("[data-del]"), op = e.target.closest("[data-open]");
     if (del) {
       // удаление в два нажатия
@@ -655,6 +669,10 @@
       if (en.strokes) { S.strokes = en.strokes; saveStrokes(); startDrawing(); }
       else if (en.drawing) setImage("drw", en.drawing);
     }
+  });
+  $("jModal").addEventListener("change", async (e) => {
+    const inp = e.target.closest(".verd input[data-c]");
+    if (inp) await jCall("/journal/update", { id: inp.parentElement.dataset.id, comment: inp.value.slice(0, 500) });
   });
   $("jExport").onclick = () => {
     const a = document.createElement("a");
@@ -746,12 +764,15 @@
     let d = [1, 1, 1];
     if (box) { d = [0, 1, 2].map(() => Math.exp((r() - 0.5) * 1.3)); const g = Math.cbrt(d[0] * d[1] * d[2]); d = d.map((v) => v / g); }
     let yaw;
-    do yaw = r() * 2 * Math.PI; while (Math.abs(Math.sin(2 * yaw)) < 0.35); // без вида «ребром» и «гранью»
-    const size = Math.hypot(...d), D = (4.5 + 2.5 * r()) * size, two = r() < 0.6;
+    do yaw = r() * 2 * Math.PI; while (Math.abs(Math.sin(2 * yaw)) < 0.35); // без вида «ребром»; «гранью» — ниже, нарочно
+    const size = Math.hypot(...d), D = (4.5 + 2.5 * r()) * size, kind = r(), two = kind < 0.75, front = kind < 0.25;
+    // фронтальный (одноточечный): грань к зрителю, куб сбоку от направления взгляда; ближе — перспектива заметнее
+    if (front) yaw = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2) + (r() - 0.5) * 0.06;
+    const ox = front ? (r() < 0.5 ? -1 : 1) * (0.45 + 0.5 * r()) * size : 0, Df = front ? (1.5 + 0.8 * r()) * size : D;
     // двухточечная: камера горизонтально, куб выше или ниже глаз; трёхточечная: взгляд сверху или снизу на куб
     const h = (r() < 0.75 ? 1 : -1) * (0.45 + 0.6 * r()) * size, el = (r() < 0.75 ? 1 : -1) * (0.35 + 0.35 * r());
     const cy = Math.cos(yaw), sy = Math.sin(yaw), ce = Math.cos(el), se = Math.sin(el);
-    const center = two ? [0, -h, D] : [0, 0, D];
+    const center = two ? [ox, -h * (front ? 0.7 : 1), Df] : [0, 0, D];
     const V = [], S3 = [];
     for (const sx of [-1, 1]) for (const syy of [-1, 1]) for (const sz of [-1, 1]) {
       const o = [(sx * d[0]) / 2, (syy * d[1]) / 2, (sz * d[2]) / 2];

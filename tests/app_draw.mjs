@@ -133,6 +133,13 @@ try {
   await pg.waitForSelector("#jBody .entry");
   ok((await pg.$$("#jBody .entry")).length === 2 && /средний балл/.test(await pg.textContent("#jBody")), "журнал: 2 записи и статистика");
   ok(/нужно ещё 8 записей/.test(await pg.textContent("#jBody .goal")), "журнал: цель «8 из 10 на 90+»");
+  await pg.click("#jBody .verd [data-v='wrong']");
+  await pg.waitForFunction(() => document.querySelector("#jBody .verd [data-v='wrong']").getAttribute("aria-pressed") === "true");
+  await pg.fill("#jBody .verd input", "сдвинул верхний угол");
+  await pg.dispatchEvent("#jBody .verd input", "change");
+  await pg.waitForTimeout(500);
+  const marked = JSON.parse(fs.readFileSync(JOURNAL, "utf8")).find((e) => e.verdict);
+  ok(marked && marked.verdict === "wrong" && marked.comment === "сдвинул верхний угол", "журнал: отметка «ошибается» и комментарий сохраняются");
   const del = await pg.$("#jBody [data-del]");
   await del.click();
   ok((await pg.$$("#jBody .entry")).length === 2, "удаление — только со второго нажатия");
