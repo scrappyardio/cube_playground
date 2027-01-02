@@ -325,12 +325,16 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
     ratio = float(d.max() / d.min())
     order = np.argsort(d)
     if cube_intent:
-        long_ax = int(order[-1])
-        pct = round(100 * (d[long_ax] / np.median(d) - 1))
+        med = float(np.median(d))
+        # выбивается направление, которое дальше всех от двух других: длиннее или короче их
+        longer = d.max() / med - 1 >= 1 - d.min() / med
+        long_ax = int(order[-1] if longer else order[0])
+        pct = round(100 * (d[long_ax] / med - 1 if longer else 1 - d[long_ax] / med))
+        word = "длиннее" if longer else "короче"
         fam = _family_edges(r, long_ax)
         cm = r.get("cube_model")
         marks = {"fix": fam}
-        how = "Рёбра, отмеченные пунктиром, длиннее остальных."
+        how = f"Рёбра, отмеченные пунктиром, {word} остальных."
         if cm and cm["bad"]:
             # куб, как надо, при той же камере: красным — линии, которые с ним расходятся, зелёным — куда их перенести
             Ac, Bc = np.array(cm["A"]), np.array(cm["B"])
@@ -340,14 +344,17 @@ def explain(r: dict, cube_intent: bool = False) -> list[dict]:
         if meter:
             marks = {**marks, "meter": meter}
             bad_m = [m for m in meter if not m["ok"]]
-            out.append({"sev": 0, "kind": "meter", "title": "Мерка пропорций куба" + ("" if bad_m else ": все рёбра верны"),
+            # мерка — только у ближнего угла: при «не куб» с верными там рёбрами расходятся дальние
+            ok_t = ": у ближнего угла рёбра верны, расходятся дальние" if r.get("not_cube") else ": все рёбра верны"
+            out.append({"sev": 0, "kind": "meter", "title": "Мерка пропорций куба" + ("" if bad_m else ok_t),
                         "text": "Отметки на трёх рёбрах от ближнего угла: где каждое должно кончаться, чтобы получился настоящий куб "
                         "с тем же взглядом. «✓ верно» — ребро в пределах 6%. Щёлкни, чтобы увидеть отметки на рисунке.",
                         "marks": {"meter": meter}})
         if r.get("not_cube"):
-            out.append({"sev": 2, "kind": "cube", "title": f"Не куб: рёбра одного направления длиннее на {pct}%", "text": "Если восстановить предмет по перспективе, рёбра одного направления заметно длиннее остальных — получается брусок, а не куб. Укороти их (или удлини остальные). " + how, "marks": marks})
+            fix = "Укороти их (или удлини остальные). " if longer else "Удлини их (или укороти остальные). "
+            out.append({"sev": 2, "kind": "cube", "title": f"Не куб: рёбра одного направления {word} на {pct}%", "text": f"Если восстановить предмет по перспективе, рёбра одного направления заметно {word} остальных — получается брусок, а не куб. " + fix + how, "marks": marks})
         elif r.get("cube_slight", ratio >= SLIGHT and r.get("cube_worse", 0) >= 2):
-            out.append({"sev": 1, "kind": "cube_slight", "title": f"Куб немного вытянут — на {pct}%", "text": "Небольшая неточность, но её видно. " + how, "marks": marks})
+            out.append({"sev": 1, "kind": "cube_slight", "title": f"Куб немного {'вытянут' if longer else 'сплющен'} — на {pct}%", "text": "Небольшая неточность, но её видно. " + how, "marks": marks})
     elif r.get("boxes") and len(r["boxes"]) > 1:
         for k, bx in enumerate(r["boxes"]):
             db = np.array(bx["dims"])
