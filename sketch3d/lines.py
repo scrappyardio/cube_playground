@@ -6,14 +6,29 @@ LSD находит края штриха (по два отрезка на лин
 """
 from __future__ import annotations
 
+import os
+
 import cv2
 import numpy as np
 
 
+UPSCALE_MIN = int(os.environ.get("SK_UPSCALE_MIN", "900"))  # картинка мельче (по большей стороне)…
+UPSCALE_W = float(os.environ.get("SK_UPSCALE_W", "2.5"))  # …с линией тоньше стольких px — увеличивается
+
+
 def load_gray(path: str) -> np.ndarray:
+    """Картинка в оттенках серого. Маленькая с тонкой линией (скриншот, рисунок в низком разрешении: линия в 1–2 px,
+    и распознавание рвёт и теряет штрихи) увеличивается в целое число раз, чтобы линия стала около 4 px. Толстую
+    линию не трогаем: у кубов, вырезанных с листа (350–550 px, линия 4–8 px), увеличение сдвигало оценку. Координаты
+    разбора — в увеличенной картинке; её размер — в ответе (image), и страница растягивает разметку по нему."""
     img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
     if img is None:
         raise FileNotFoundError(path)
+    if max(img.shape) < UPSCALE_MIN:
+        w = stroke_width(ink_mask(normalize(img)))
+        if 0 < w < UPSCALE_W:
+            k = min(4, int(np.ceil(3.8 / w)))
+            img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
     return img
 
 

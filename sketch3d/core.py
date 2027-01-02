@@ -117,6 +117,7 @@ def join_dashes(lines: list, size: float) -> list:
 def load(path: str) -> Drawing:
     det = detect_lines(path)
     ink = det["mask"]
+    det["lines"] = drop_frame(det["lines"], ink)
     pts = np.array([p for l in det["lines"] for p in (l["a"], l["b"])]) if det["lines"] else np.zeros((2, 2))
     size = float(np.hypot(*np.ptp(pts, 0))) or 1.0
     det["lines"] = det["lines"] + join_dashes(det["lines"], size)
@@ -124,6 +125,39 @@ def load(path: str) -> Drawing:
     dt = cv2.distanceTransform((1 - ink).astype(np.uint8), cv2.DIST_L2, 3)
     mark_dashed(lines, dt)
     return Drawing(path, lines, ink, dt, size, (pts.max(0) + pts.min(0)) / 2, ink.shape, det["lines"])
+
+
+def drop_frame(lines: list, ink) -> list:
+    """Рамка скриншота: линия вдоль самого края картинки (оба конца у одного края, не дальше 1,5% размера, и длиной
+    хотя бы в треть этой стороны) — не штрих рисунка. Такие линии убираются, а тушь полосы у этого края стирается
+    (иначе по ней подгоняются рёбра)."""
+    H, W = ink.shape
+    m = max(3.0, 0.015 * max(H, W))
+    keep = []
+    for l in lines:
+        a, b = l["a"], l["b"]
+        side = None
+        if a[0] < m and b[0] < m and abs(a[1] - b[1]) > H / 3:
+            side = "l"
+        elif a[0] > W - 1 - m and b[0] > W - 1 - m and abs(a[1] - b[1]) > H / 3:
+            side = "r"
+        elif a[1] < m and b[1] < m and abs(a[0] - b[0]) > W / 3:
+            side = "t"
+        elif a[1] > H - 1 - m and b[1] > H - 1 - m and abs(a[0] - b[0]) > W / 3:
+            side = "b"
+        if side is None:
+            keep.append(l)
+            continue
+        k = int(np.ceil(m))
+        if side == "l":
+            ink[:, :k] = 0
+        elif side == "r":
+            ink[:, W - k:] = 0
+        elif side == "t":
+            ink[:k, :] = 0
+        else:
+            ink[H - k:, :] = 0
+    return keep
 
 
 def mark_dashed(lines: list, dt):
@@ -2096,6 +2130,8 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
 def render(path: str, r: dict, out: str):
     """Картинка разбора: рисунок бледно, модель (как надо) — зелёным пунктиром, неверные линии — красным."""
     img = cv2.imread(path)
+    if r.get("image") and (img.shape[1], img.shape[0]) != tuple(r["image"]):
+        img = cv2.resize(img, tuple(int(v) for v in r["image"]), interpolation=cv2.INTER_CUBIC)  # маленькая — увеличена при разборе
     vis = (img * 0.45 + 140).astype(np.uint8)
     for k, o in enumerate(objects_of(r)):
         if "A" not in o:
