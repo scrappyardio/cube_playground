@@ -1981,6 +1981,7 @@ def _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors):
 # ---------- только точки схода ----------
 VP_TOL = {"sketch": 3.0, "clean": 2.0, "rough": 4.0}  # линия мимо своей точки схода больше стольких градусов — ошибка
 VP_AXIS = 15.0  # линия дальше стольких градусов от всех трёх направлений — не по осям (диагональ, кривая)
+SCENE = os.environ.get("SK_SCENE", "1") == "1"  # «точки схода» — сцена: общий горизонт, несколько положений предметов (scene.py)
 
 
 def vp_lines(D: Drawing):
@@ -2010,8 +2011,22 @@ def _to_vp(h, m, d) -> float:
 
 
 def analyze_vps(D: Drawing, strict, out: dict) -> dict:
-    """Режим «только точки схода»: каждая линия должна идти в свою точку схода (ближайшую из трёх)."""
-    H = vp_lines(D)
+    """Режим «только точки схода»: каждая линия должна идти в свою точку схода (ближайшую). Сцена (scene.py): один
+    горизонт и вертикаль, у каждого положения предметов (повёрнуты вокруг вертикали) своя пара точек на горизонте."""
+    vp_axis, vp_group, groups = [0, 1, 2], [0, 0, 0], [0.0]
+    if SCENE:
+        from sketch3d.scene import fit_scene
+
+        sc = fit_scene(D)
+        if sc is None:
+            out["error"] = "no-fit"
+            return out
+        H = sc["vps"]
+        vp_axis = [a for a, _ in sc["meta"]]
+        vp_group = [max(k, 0) for _, k in sc["meta"]]
+        groups = sc["groups"]
+    else:
+        H = vp_lines(D)
     if H is None:
         out["error"] = "no-fit"
         return out
@@ -2036,7 +2051,9 @@ def analyze_vps(D: Drawing, strict, out: dict) -> dict:
             fix = [(m - v * l["len"] / 2).tolist(), (m + v * l["len"] / 2).tolist()]
             bad.append({"line": k, "angle": dev, "axis": ax, "a": l["a"].tolist(), "b": l["b"].tolist(), "fix": fix, "off": float(l["len"] * np.sin(np.radians(dev))), "tol": tol})
     bad.sort(key=lambda b: -b["angle"])
-    out.update(kind="vps", vps=[h.tolist() for h in H], bad=bad, offaxis=off, tol_deg=tol,
+    for b in bad:
+        b["axis"] = vp_axis[b["axis"]]  # цвет направления (0–2), а не номер точки схода
+    out.update(kind="vps", vps=[h.tolist() for h in H], vp_axis=vp_axis, vp_group=vp_group, groups=groups, bad=bad, offaxis=off, tol_deg=tol,
                drawn=[[l["a"].tolist(), l["b"].tolist()] for l in D.lines], image=[int(D.shape[1]), int(D.shape[0])])
     return out
 
@@ -2065,6 +2082,7 @@ def unexplained_share(r: dict) -> float:
 
 
 AUTO_TYPE = os.environ.get("SK_AUTO_TYPE", "1") == "1"  # «не знаю»: одна форма → несколько коробок → только точки схода
+AUTO_SCENE = os.environ.get("SK_AUTO_SCENE", "1") == "1"  # «не знаю»: одна форма → иначе проверка по точкам схода (сцена)
 AUTO_BOX = os.environ.get("SK_AUTO_BOX", "1") == "1"  # «не знаю»: коробка с ошибками, а не срез, если коробка почти объясняет
 AUTO_BOX_MAX = int(os.environ.get("SK_AUTO_BOX_MAX", "4"))  # …отметив не больше стольких линий
 AUTO_U1 = float(os.environ.get("SK_AUTO_U1", "0.25"))  # одна форма не объясняет больше такой доли линий — пробовать несколько
@@ -2108,6 +2126,12 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         if u1 <= AUTO_U1 and "A" in r1:
             r1["auto_type"] = {"chosen": "single", "u1": u1}
             return r1
+        if AUTO_SCENE:
+            # одна форма не объясняет рисунок (построения, несколько предметов, сцена) — универсальная проверка по
+            # точкам схода (scene.py), без угадывания формы; «несколько коробок» — по кнопке
+            rv = analyze_drawing(D, cuts, cube_intent, strict, "vps", anchors, _stage, _auto=False)
+            rv["auto_type"] = {"chosen": "vps", "u1": u1}
+            return rv
         rb = analyze_drawing(D, cuts, cube_intent, strict, "boxes", anchors, _stage, _auto=False)
         u2 = unexplained_share(rb)
         if u2 <= AUTO_U2 and "A" in rb:

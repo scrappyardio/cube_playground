@@ -57,7 +57,8 @@ def line_axes(o: dict) -> list:
             continue
         devs = [_angle_to_vp(a, b, v) for v in V]
         j = int(np.argmin(devs))
-        out.append((j if devs[j] < 15 else -1, devs[j]))
+        ax = o["vp_axis"][j] if o.get("vp_axis") and j < len(o["vp_axis"]) else j  # сцена: точка схода → цвет направления
+        out.append((ax if devs[j] < 15 else -1, devs[j]))
     return out
 
 
@@ -206,6 +207,8 @@ def overlay(o: dict) -> dict:
     ребра предмета и горизонт — прямая через точки схода двух «лежачих» направлений (вертикаль — то направление,
     чьи рёбра на рисунке ближе всего к вертикали)."""
     V = vanishing_points(o)
+    if V is not None and o.get("kind") == "vps" and o.get("vp_group"):
+        return _overlay_scene(o, V)
     if V is None or "A" not in o:
         return {}
     A, B = np.array(o["A"], float), np.array(o["B"], float)
@@ -241,3 +244,31 @@ def overlay(o: dict) -> dict:
         d = (q1 - q0) / (np.linalg.norm(q1 - q0) or 1)
         horizon = [list(map(float, q0 - d * 20 * size)), list(map(float, q1 + d * 20 * size))]
     return {"vps": pts, "edge_axis": edge_axis, "horizon": horizon, "up": up}
+
+
+def _overlay_scene(o: dict, V) -> dict:
+    """Слои для проверки по точкам схода (scene.py): первая точка — вертикаль, остальные — горизонтали на общем
+    горизонте; горизонт — прямая через две из них (или через одну и направление к бесконечной)."""
+    size = float(o.get("size") or 1)
+    drawn = np.array(o.get("drawn") or [[[0, 0], [0, 0]]], float)
+    c = drawn.reshape(-1, 2).mean(0)
+    pts, dirs = [], []
+    for v in V:
+        far = abs(v[2]) < 1e-9 or np.linalg.norm(v[:2] / v[2] - c) > 60 * size
+        pts.append(None if far else [float(v[0] / v[2]), float(v[1] / v[2])])
+        dirs.append(v[:2] / (np.linalg.norm(v[:2]) or 1) if far else None)
+    hz = list(range(1, len(V)))
+    fin = [j for j in hz if pts[j] is not None]
+    horizon = None
+    if len(fin) >= 2:
+        q0, q1 = np.array(pts[fin[0]]), np.array(pts[fin[1]])
+    elif fin:
+        q0 = np.array(pts[fin[0]])
+        d = next((dirs[j] for j in hz if dirs[j] is not None), None)
+        q1 = q0 + (d if d is not None else np.array([1.0, 0.0])) * size
+    else:
+        q0 = q1 = None
+    if q0 is not None and np.linalg.norm(q1 - q0) > 1e-6:
+        d = (q1 - q0) / np.linalg.norm(q1 - q0)
+        horizon = [list(map(float, q0 - d * 20 * size)), list(map(float, q1 + d * 20 * size))]
+    return {"vps": pts, "edge_axis": [], "horizon": horizon, "up": 0}
