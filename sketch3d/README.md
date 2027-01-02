@@ -129,7 +129,7 @@ H — горизонт, пробел — «как надо» целиком, 3 �
 ```bash
 sketch3d/.venv/bin/python -m sketch3d.core рисунок.png разбор.png       # разбор одной картинки
 sketch3d/.venv/bin/python -m sketch3d.bench.synth sketch3d/data/synth 120 --seed 1   # рисунки с известным ответом
-sketch3d/.venv/bin/python -m sketch3d.bench.evaluate sketch3d/data/synth             # замер на них
+sketch3d/.venv/bin/python -m sketch3d.bench.evaluate sketch3d/data/synth             # замер на них (как в приложении: SK_STRICT=auto SK_INTENT=1)
 sketch3d/start.sh                                                         # запуск из Терминала (Ctrl+C — остановить)
 node tools/check.mjs py                                                   # быстрая проверка после правки (24 рисунка)
 node tests/app_draw.mjs                                                   # браузер: рисование на странице и разбор
@@ -137,6 +137,8 @@ node tests/app_draw.mjs                                                   # бр
 
 Настоящие рисунки: журнал приложения («Скачать журнал», с отметками «права / ошибается» и комментариями) —
 `python -m sketch3d.bench.journal_eval журнал.json` разбирает каждую запись нынешней версией и ставит рядом отметку.
+Пары «верный куб / с ошибкой» с листов (`drawings/`, отметки ✓ и ✗ под кубами): `bench.cut_sheet drawings sketch3d/data/user_pairs`
+нарезает листы на кубы, `bench.pairs_eval sketch3d/data/user_pairs` разбирает их как в приложении («Куб», «Авто»).
 Фронтальные кубы (грань к зрителю, как в учебных упражнениях): `bench.synth … --kinds cube,box --frontal`.
 Другие наборы: `bench.rough` (наброски из тех же рисунков), `bench.guides` (с построениями), `bench.synth_multi`
 (несколько коробок), `bench.sheet_eval` (лист с несколькими предметами), `bench.opensketch_box` (настоящие
