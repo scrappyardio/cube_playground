@@ -31,8 +31,9 @@ from sketch3d.lines import detect_lines, sin_to, vp_fit  # noqa: E402
 OVERSHOOT = float(os.environ.get("SK_OVERSHOOT", "0.06"))  # допустимый вынос линии за угол, доля размера рисунка
 CUBE_COST = 20.0  # во сколько раз хуже объясняет рисунок модель «куб», чем «брусок», — тогда это не куб
 NC_RATIO, NC_GAIN, NC_GAIN_STRONG = 1.25, 10.0, 60.0  # «не куб» у наброска: вытянут на 25% и брусок лучше на 10, или на 12% и лучше на 60
-NC_NEEDS_BAD = os.environ.get("SK_NC_BAD", "1") == "1"  # «не куб» — только если куб, как надо, не объясняет хоть одну линию
-NC_BAD_MAX = 1.5  # …у бруска, вытянутого меньше чем в столько раз (у ложных «не куб» набросков — до 1,36)
+NC_NEEDS_BAD = os.environ.get("SK_NC_BAD", "1") == "1"  # «не куб» — только если куб, как надо, не объясняет 2 линии (или одну явно)
+NC_BAD_MAX = 1.6  # …у бруска, вытянутого меньше чем в столько раз (у ложных «не куб» — до 1,52)
+CUBE_SHOW_BOX = os.environ.get("SK_CUBE_SHOW_BOX", "1") == "1"  # «как надо» при «не куб» — брусок с исправленным направлением
 CUT_GAIN = 0.7  # срез принимается, если невязка с ним не больше этой доли невязки без него
 CUT_ABS = 10.0  # и меньше хотя бы на столько (в единицах невязки): у настоящих срезов выигрыш 50–200, у неточного угла — единицы
 CUT_SUPPORT = 0.6  # и если видимые рёбра среза нарисованы хотя бы на столько (доля длины)
@@ -1682,6 +1683,23 @@ def loo_search(D: Drawing, x, spec: Spec, strict=None, skip=frozenset()):
     return best["x"], best["bad"]
 
 
+def cube_from_box(x, spec: Spec, spec_c: Spec):
+    """«Как надо» для «не куб»: тот же брусок x при той же камере, но выбивающееся направление (дальше всех от двух
+    других) — длиной как две другие (их среднее), от той же ближней грани. Это нарисованный предмет с исправленной
+    длиной рёбер одного направления — то, что видно на рисунке как «укороти / удлини до сюда»; отдельно подогнанный куб
+    может лечь совсем в другой поворот. Параметры для spec_c или None."""
+    d, R, t, f, p = unpack(x, spec)
+    med = float(np.median(d))
+    a = int(np.argmax(np.abs(np.log(d / med))))
+    side = float(np.sqrt(np.prod([d[i] for i in range(3) if i != a])))
+    u = R[:, a] if (t + d[a] / 2 * R[:, a])[2] >= (t - d[a] / 2 * R[:, a])[2] else -R[:, a]  # от камеры вглубь
+    c = t - d[a] / 2 * u + side / 2 * u  # ближняя грань на месте, середина куба — на полстороны за ней
+    y = x.copy()
+    y[0] = y[1] = 0.0
+    y[5:8] = c / side  # всё — в стороне куба: картинка та же
+    return y if project(y, spec_c) is not None else None
+
+
 def report(D: Drawing, out: dict, x, spec: Spec, spec_c: Spec, cost, cost_c, xc, bad, guides, strict, intent, cube_intent, anchor_info=None) -> dict:
     """Итог разбора одной формы: модель x, неверные линии, построения → словарь для объяснений и приложения."""
     A, B, vis, P, Pv = project(x, spec)
@@ -1708,7 +1726,9 @@ def report(D: Drawing, out: dict, x, spec: Spec, spec_c: Spec, cost, cost_c, xc,
     if guides:
         # куб или брусок — без построений: их постоянный вклад в невязку искажает сравнение
         cost = DropFit(D, spec, sorted(guides)).cost(x)
-        xc, cost_c = DropFit(D, spec_c, sorted(guides)).run(x, stages=(None,))
+        # куб — от найденного fit_cube (он перебрал объективы и начала) и от бруска; лучший
+        Fg = DropFit(D, spec_c, sorted(guides))
+        xc, cost_c = min((Fg.run(x0, stages=(None,)) for x0 in (xc, x) if project(x0, spec_c) is not None), key=lambda q: q[1])
     ratio = float(d.max() / d.min())
     worse = (cost_c - cost) / max(cost, 1e-6)
     gain = cost_c - cost  # насколько брусок лучше куба, в единицах невязки
@@ -1717,8 +1737,9 @@ def report(D: Drawing, out: dict, x, spec: Spec, spec_c: Spec, cost, cost_c, xc,
     not_cube = (worse > CUBE_COST and ratio > 1.2) or (ratio >= NC_RATIO and gain >= NC_GAIN) or (ratio >= 1.12 and gain >= NC_GAIN_STRONG)
     prc = project(xc, spec_c)
     bad_c = bad_lines(D, prc[0], prc[1], strict, skip=guides) if prc is not None else None
-    if NC_NEEDS_BAD and not_cube and bad_c == [] and ratio < NC_BAD_MAX:
-        # куб, как надо, ложится на каждую линию в пределах допуска — «не куб» не доказано (у наброска брусок
+    weak = bad_c is not None and len(bad_c) < 2 and all(b["off"] < 2 * b["tol"] for b in bad_c)
+    if NC_NEEDS_BAD and not_cube and weak and ratio < NC_BAD_MAX:
+        # куб, как надо, ложится на все линии, кроме разве что одной чуть за допуском, — «не куб» не доказано (у наброска брусок
         # всегда объясняет разброс штрихов чуть лучше); остаётся мягкое «чуть вытянут». Только у небольшого вытягивания:
         # сильно вытянутый брусок (фронтальный вид, вырожденная подгонка) — «не куб», как раньше
         not_cube = False
@@ -1728,6 +1749,13 @@ def report(D: Drawing, out: dict, x, spec: Spec, spec_c: Spec, cost, cost_c, xc,
         # куб, как надо: та же камера и та же форма, но рёбра равны; неверные линии — относительно него
         Ac, Bc, visc, Pc, _ = prc
         cube = {"A": Ac.tolist(), "B": Bc.tolist(), "visible": visc.tolist(), "P": Pc.tolist(), "bad": bad_c}
+        if not_cube and CUBE_SHOW_BOX and not spec.cuts:
+            # показать — нарисованный брусок с исправленным направлением (тот же взгляд), а не отдельно подогнанный куб
+            yb = cube_from_box(x, spec, spec_c)
+            pb = project(yb, spec_c) if yb is not None else None
+            if pb is not None:
+                cube = {"A": pb[0].tolist(), "B": pb[1].tolist(), "visible": pb[2].tolist(), "P": pb[3].tolist(),
+                        "bad": bad_lines(D, pb[0], pb[1], strict, skip=guides), "from_box": True}
     out.update(
         kind=spec.kind(x),
         cuts=[list(c[:1]) + [list(v) if isinstance(v, tuple) else v for v in c[1:]] for c in spec.cuts],
