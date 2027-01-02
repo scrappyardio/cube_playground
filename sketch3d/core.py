@@ -31,6 +31,8 @@ from sketch3d.lines import detect_lines, sin_to, vp_fit  # noqa: E402
 OVERSHOOT = float(os.environ.get("SK_OVERSHOOT", "0.06"))  # допустимый вынос линии за угол, доля размера рисунка
 CUBE_COST = 20.0  # во сколько раз хуже объясняет рисунок модель «куб», чем «брусок», — тогда это не куб
 NC_RATIO, NC_GAIN, NC_GAIN_STRONG = 1.25, 10.0, 60.0  # «не куб» у наброска: вытянут на 25% и брусок лучше на 10, или на 12% и лучше на 60
+NC_NEEDS_BAD = os.environ.get("SK_NC_BAD", "1") == "1"  # «не куб» — только если куб, как надо, не объясняет хоть одну линию
+NC_BAD_MAX = 1.5  # …у бруска, вытянутого меньше чем в столько раз (у ложных «не куб» набросков — до 1,36)
 CUT_GAIN = 0.7  # срез принимается, если невязка с ним не больше этой доли невязки без него
 CUT_ABS = 10.0  # и меньше хотя бы на столько (в единицах невязки): у настоящих срезов выигрыш 50–200, у неточного угла — единицы
 CUT_SUPPORT = 0.6  # и если видимые рёбра среза нарисованы хотя бы на столько (доля длины)
@@ -1239,6 +1241,7 @@ def strict_params(strict) -> dict:
     if isinstance(strict, str) and strict.startswith("s:"):
         return {k: blend({n: STRICTNESS[n][k] for n in STRICTNESS}, strict) for k in STRICTNESS["sketch"]}
     return STRICTNESS.get(strict, STRICTNESS["sketch"])  # «auto» разрешается в analyze_drawing (style.py)
+CLIP_RAYS = os.environ.get("SK_CLIP_RAYS", "1") == "1"  # хвост линии за углом ребра (слившийся луч) — не в отступе
 EXTRA = float(os.environ.get("SK_EXTRA", "2"))  # линия дальше стольких допусков от всех рёбер — «лишняя»
 
 
@@ -1269,6 +1272,18 @@ def bad_lines(D: Drawing, A, B, strict: str | None = None, skip=frozenset()):
         dist = seg_dist(q, A, B)
         e = int(np.argmin(dist.mean(0)))
         r = float(dist[:, e].max())
+        if CLIP_RAYS:
+            # ребро и луч от его угла к точке схода часто сливаются в одну линию: хвост за углом — построение,
+            # судится только часть линии на ребре (если она покрывает хотя бы половину ребра)
+            d_ = B[e] - A[e]
+            L2 = float(d_ @ d_) + 1e-9
+            tq = (q - A[e]) @ d_ / L2
+            q2 = l["a"] + (l["b"] - l["a"]) * np.linspace(0, 1, 41)[:, None]
+            t2 = (q2 - A[e]) @ d_ / L2
+            inside = (t2 >= 0) & (t2 <= 1)
+            if (tq < 0).any() or (tq > 1).any():
+                if inside.any() and float(np.ptp(t2[inside])) >= 0.5 and (dist[:, e][(tq < 0) | (tq > 1)].max() > 2 * tol0):
+                    r = float(seg_dist(q2[inside], A[e][None], B[e][None]).max())
         w = l["b"] - l["a"]
         ang = _angle(B[e] - A[e], w)
         par = [j for j in range(len(A)) if _angle(B[j] - A[j], w) <= 1.5]
@@ -1490,7 +1505,10 @@ def refit_without(D: Drawing, x, spec: Spec, bad: list, max_share: float = 0.4):
 GUIDES = os.environ.get("SK_GUIDES", "1") == "1"
 GUIDE_ANG = float(os.environ.get("SK_GUIDE_ANG", "3.0"))  # линия идёт в точку схода не хуже стольких градусов
 GUIDE_FAR = float(os.environ.get("SK_GUIDE_FAR", "0.12"))  # и уходит от предмета хотя бы на такую долю рисунка
+GUIDE_ANG2 = float(os.environ.get("SK_GUIDE_ANG2", "10"))  # небрежный луч у наброска: в точку схода не хуже стольких градусов,
+GUIDE_FAR2 = float(os.environ.get("SK_GUIDE_FAR2", "0.15"))  # …если уходит от предмета дальше (сдвинутый угол — до ~0,11)
 GUIDE_OUT = float(os.environ.get("SK_GUIDE_OUT", "2.0"))  # кандидат до подгонки: конец дальше стольких «радиусов»
+STYLE_NO_FAR = os.environ.get("SK_STYLE_NO_FAR", "1") == "1"  # «Авто»-строгость — без дальних линий (far_lines)
 
 
 def vanishing(R, f, p):
@@ -1498,11 +1516,11 @@ def vanishing(R, f, p):
     return [np.r_[f * R[0, a] + p[0] * R[2, a], f * R[1, a] + p[1] * R[2, a], R[2, a]] for a in range(3)]
 
 
-def guide_lines(D: Drawing, A, B, R, f, p, only=None) -> set:
+def guide_lines(D: Drawing, A, B, R, f, p, only=None, strict=None) -> set:
     """Вспомогательные построения: линия идёт в точку схода модели и заметно выходит за рёбра (луч от угла к
     точке схода, линия горизонта). Это не ребро, и как ребро она не проверяется. Повёрнутое ребро и рёбра у
     сдвинутого угла в точку схода не идут, поэтому ошибку это правило не прячет. only — проверить только эти линии
-    (из списка lines рисунка D или отдельного списка)."""
+    (из списка lines рисунка D или отдельного списка). strict — строгость: у набросков луч прощается небрежнее."""
     if not GUIDES:
         return set()
     H = vanishing(R, f, p)
@@ -1510,21 +1528,53 @@ def guide_lines(D: Drawing, A, B, R, f, p, only=None) -> set:
     u_ = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
     A2, B2 = A - u_ * OVERSHOOT * D.size, B + u_ * OVERSHOOT * D.size
     items = enumerate(D.lines) if only is None else only
+    # у аккуратного рисунка точки схода модели точны — как раньше; у наброска — до GUIDE_ANG2 (плавно по строгости)
+    ang2 = blend({"clean": GUIDE_ANG, "sketch": GUIDE_ANG2, "rough": GUIDE_ANG2}, strict or STRICT)
     out = set()
     for k, l in items:
         if l["len"] < 0.08 * D.size:
             continue
         m = (l["a"] + l["b"]) / 2
-        if min(_angle(h[:2] - m * h[2], l["b"] - l["a"]) for h in H) > GUIDE_ANG:
+        ang = min(_angle(h[:2] - m * h[2], l["b"] - l["a"]) for h in H)
+        if ang > max(GUIDE_ANG, ang2):
             continue
         q = l["a"] + (l["b"] - l["a"]) * np.linspace(0, 1, 21)[:, None]
         dq = seg_dist(q, A2, B2).min(1)
         far = float((dq > tol).mean())
         # и уходит далеко от предмета: повёрнутое ребро, под которое подстроилась модель, тоже может идти почти в
         # точку схода, но отходит от модели лишь на несколько процентов рисунка
-        if far >= 0.15 and far * l["len"] >= 0.05 * D.size and dq.max() >= GUIDE_FAR * D.size:
+        if far >= 0.15 and far * l["len"] >= 0.05 * D.size and dq.max() >= GUIDE_FAR * D.size and ang <= GUIDE_ANG:
+            out.add(k)
+        # небрежный луч: точка схода модели у наброска неточна, и луч в неё смотрит с ошибкой в несколько градусов;
+        # зато он уходит от предмета дальше, чем рёбра даже у сдвинутого угла
+        elif ang <= ang2 and far >= 0.5 and dq.max() >= GUIDE_FAR2 * D.size:
+            out.add(k)
+        elif ang2 > GUIDE_ANG and far >= 0.5 and _extends_edge(l, A, B, ang2, D.size):
             out.add(k)
     return out
+
+
+def _extends_edge(l, A, B, ang, size) -> bool:
+    """Линия начинается у угла модели и продолжает одно из его рёбер наружу, за угол (луч к точке схода от угла),
+    отходя от угла хотя бы на 10% рисунка. Ребро у сдвинутого угла идёт вдоль коробки, а не прочь от неё."""
+    ends = np.vstack([A, B])
+    for s_, e_ in ((l["a"], l["b"]), (l["b"], l["a"])):
+        dv = np.linalg.norm(ends - s_, axis=1)
+        i = int(np.argmin(dv))
+        V = ends[i]
+        if dv[i] > 0.05 * size or np.linalg.norm(e_ - V) < 0.1 * size:
+            continue
+        u = e_ - V
+        for a_, b_ in zip(A, B):
+            if np.linalg.norm(a_ - V) < 1.0:
+                w = a_ - b_
+            elif np.linalg.norm(b_ - V) < 1.0:
+                w = b_ - a_
+            else:
+                continue
+            if float(u @ w) > 0 and _angle(u, w) <= ang:
+                return True
+    return False
 
 
 def far_lines(D: Drawing) -> list:
@@ -1665,14 +1715,19 @@ def report(D: Drawing, out: dict, x, spec: Spec, spec_c: Spec, cost, cost_c, xc,
     # не куб: у чистого рисунка — куб объясняет его во много раз хуже; у живого наброска невязка и так велика,
     # поэтому — заметное вытягивание, которое брусок объясняет заметно лучше (пороги — по наброскам автора)
     not_cube = (worse > CUBE_COST and ratio > 1.2) or (ratio >= NC_RATIO and gain >= NC_GAIN) or (ratio >= 1.12 and gain >= NC_GAIN_STRONG)
+    prc = project(xc, spec_c)
+    bad_c = bad_lines(D, prc[0], prc[1], strict, skip=guides) if prc is not None else None
+    if NC_NEEDS_BAD and not_cube and bad_c == [] and ratio < NC_BAD_MAX:
+        # куб, как надо, ложится на каждую линию в пределах допуска — «не куб» не доказано (у наброска брусок
+        # всегда объясняет разброс штрихов чуть лучше); остаётся мягкое «чуть вытянут». Только у небольшого вытягивания:
+        # сильно вытянутый брусок (фронтальный вид, вырожденная подгонка) — «не куб», как раньше
+        not_cube = False
     slight = not not_cube and ratio >= 1.15 and (gain >= 5 or worse >= 2)
     cube = None
-    if cube_intent:
+    if cube_intent and prc is not None:
         # куб, как надо: та же камера и та же форма, но рёбра равны; неверные линии — относительно него
-        prc = project(xc, spec_c)
-        if prc is not None:
-            Ac, Bc, visc, Pc, _ = prc
-            cube = {"A": Ac.tolist(), "B": Bc.tolist(), "visible": visc.tolist(), "P": Pc.tolist(), "bad": bad_lines(D, Ac, Bc, strict, skip=guides)}
+        Ac, Bc, visc, Pc, _ = prc
+        cube = {"A": Ac.tolist(), "B": Bc.tolist(), "visible": visc.tolist(), "P": Pc.tolist(), "bad": bad_c}
     out.update(
         kind=spec.kind(x),
         cuts=[list(c[:1]) + [list(v) if isinstance(v, tuple) else v for v in c[1:]] for c in spec.cuts],
@@ -1723,7 +1778,7 @@ def _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors):
         return None
     r, D2 = res
     A, B = np.array(r["A"], float), np.array(r["B"], float)
-    ver = guide_lines(D2, A, B, np.array(r["R"]), r["f"], np.array(r["p"]), only=[(k, D.lines[k]) for k in cand])
+    ver = guide_lines(D2, A, B, np.array(r["R"]), r["f"], np.array(r["p"]), only=[(k, D.lines[k]) for k in cand], strict=strict)
     if not ver:
         return None
     if len(ver) < len(cand):
@@ -1879,7 +1934,10 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
         # строгость — по штрихам самого рисунка (style.py): аккуратный, набросок, грубый набросок
         from sketch3d import style
 
-        strict, p_sk = style.level(D)
+        # стиль — без линий, уходящих далеко от рисунка (лучи к точкам схода): луч, продолжающий ребро, рядом со штрихом
+        # ребра похож на двойной штрих, и аккуратный рисунок с построениями выходил «наброском» (медиана 0,7 против 0)
+        far = set(far_lines(D)) if STYLE_NO_FAR else set()
+        strict, p_sk = style.level(replace(D, lines=[l for k, l in enumerate(D.lines) if k not in far]) if far else D)
         out["strict_auto"] = {"level": style.level_name(strict), "p_sketch": p_sk, "value": strict}
     if intent == "vps":
         return analyze_vps(D, strict, out)
@@ -1940,7 +1998,7 @@ def analyze_drawing(D: Drawing, cuts: bool = True, cube_intent: bool = False, st
     def judge(A, B, x):
         """Неверные линии модели x без вспомогательных построений; и сами построения."""
         _, R_, _, f_, p_ = unpack(x, spec)
-        g = guide_lines(D, A, B, R_, f_, p_)
+        g = guide_lines(D, A, B, R_, f_, p_, strict=strict)
         return bad_lines(D, A, B, strict, skip=g), g
 
     bad, guides = judge(A, B, x)
