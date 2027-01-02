@@ -114,17 +114,48 @@ def join_dashes(lines: list, size: float) -> list:
     return out
 
 
-def load(path: str) -> Drawing:
+def load(path: str, edits: dict | None = None) -> Drawing:
+    """Рисунок: линии и тушь. edits — правки пользователя на странице результата: {"drop": [[a, b], …]} — убрать
+    распознанные линии (по концам), {"add": [[a, b], …]} — добавить свои (в координатах разбора, как «image»)."""
     det = detect_lines(path)
     ink = det["mask"]
     det["lines"] = drop_frame(det["lines"], ink)
     pts = np.array([p for l in det["lines"] for p in (l["a"], l["b"])]) if det["lines"] else np.zeros((2, 2))
     size = float(np.hypot(*np.ptp(pts, 0))) or 1.0
     det["lines"] = det["lines"] + join_dashes(det["lines"], size)
+    if edits:
+        det["lines"] = apply_edits(det["lines"], ink, edits, size, det.get("width") or 3.0)
     lines = [l for l in det["lines"] if l["len"] >= max(12.0, 0.03 * size) and not l.get("in_dash")]
     dt = cv2.distanceTransform((1 - ink).astype(np.uint8), cv2.DIST_L2, 3)
     mark_dashed(lines, dt)
     return Drawing(path, lines, ink, dt, size, (pts.max(0) + pts.min(0)) / 2, ink.shape, det["lines"])
+
+
+def apply_edits(lines: list, ink, edits: dict, size: float, width: float) -> list:
+    """Правки пользователя. Убрать: распознанная линия, оба конца которой у концов указанного отрезка (ближе 2%
+    размера рисунка, в любом порядке), — убирается вместе с тушью под ней. Добавить: отрезок становится линией как есть
+    (без распознавания) и вписывается в тушь — рёбра модели видят его под собой."""
+    tol = max(6.0, 0.02 * size)
+    out = list(lines)
+    for a, b in edits.get("drop") or []:
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        keep = []
+        for l in out:
+            d1 = max(np.linalg.norm(l["a"] - a), np.linalg.norm(l["b"] - b))
+            d2 = max(np.linalg.norm(l["a"] - b), np.linalg.norm(l["b"] - a))
+            if min(d1, d2) <= tol:
+                cv2.line(ink, tuple(np.round(l["a"]).astype(int)), tuple(np.round(l["b"]).astype(int)), 0, max(3, int(round(2.5 * width))))
+                continue
+            keep.append(l)
+        out = keep
+    for a, b in edits.get("add") or []:
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        L = float(np.linalg.norm(b - a))
+        if L < 3:
+            continue
+        cv2.line(ink, tuple(np.round(a).astype(int)), tuple(np.round(b).astype(int)), 1, max(2, int(round(width))))
+        out.append({"a": a, "b": b, "len": L, "d": b - a, "rms": 0.0, "n": 1, "support": L, "user": True})
+    return out
 
 
 def drop_frame(lines: list, ink) -> list:
@@ -1365,10 +1396,10 @@ def extra_lines(D: Drawing, A, B, bad: list) -> list:
 INTENTS = ("auto", "cube", "box", "cut", "boxes", "vps")  # что нарисовано: не знаю / куб / коробка / со срезом / несколько коробок / только точки схода
 
 
-def analyze(path: str, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None) -> dict:
+def analyze(path: str, cuts: bool = True, cube_intent: bool = False, strict: str | None = None, intent: str = "auto", anchors=None, edits=None) -> dict:
     """Разбор листа. Один предмет — его разбор; несколько (у каждого своя камера: на учебном листе кубы
-    рисуют с разных точек) — {"objects": [разбор каждого], ...}."""
-    D = load(path)
+    рисуют с разных точек) — {"objects": [разбор каждого], ...}. edits — правки линий пользователя (load)."""
+    D = load(path, edits)
     objs = split(D)
     if len(objs) == 1:
         r = analyze_drawing(D, cuts, cube_intent, strict, intent, anchors=[a[1] for a in (anchors or []) if a[0] == 0])

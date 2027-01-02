@@ -35,6 +35,8 @@ try {
   const errs = [];
   pg.on("pageerror", (e) => errs.push(String(e)));
   pg.on("console", (m) => m.type() === "error" && errs.push(m.text()));
+  let lastRes = null;  // последний ответ разбора — где на рисунке распознанные линии
+  pg.on("response", async (r) => { if (r.url().endsWith("/analyze")) try { lastRes = await r.json(); } catch {} });
   for (let t = 0; ; t++) {
     try { await pg.goto(`http://127.0.0.1:${PORT}/`); break; } catch (e) { if (t > 60) throw e; await new Promise((r) => setTimeout(r, 500)); }
   }
@@ -159,6 +161,34 @@ try {
   await pg.click("#example");
   await pg.waitForFunction(() => /ошиб/.test(document.getElementById("status").textContent), null, { timeout: 300000 });
   ok(/^ошибок: \d/.test(await pg.textContent("#status")), "«Пример» — куб с ошибкой, ошибка найдена");
+  // правка линий на результате: слой распознанных, убрать одну, дорисовать свою, разобрать с правками
+  console.log("Правка линий на результате");
+  await pg.click('.chip[data-l="lines"]');
+  ok((await pg.$$("#drwSlot svg circle")).length >= 2 * lastRes.result.drawn.length, `слой «Распознанные линии»: ${lastRes.result.drawn.length} линий с концами`);
+  const [IW, IH] = lastRes.result.image;
+  let sv = null;
+  const place = async () => { await pg.$eval("#drwSlot svg", (e) => e.scrollIntoView({ block: "center" })); sv = await (await pg.$("#drwSlot svg")).boundingBox(); };
+  const scr = ([x, y]) => [sv.x + (x / IW) * sv.width, sv.y + (y / IH) * sv.height];
+  const n0 = lastRes.result.drawn.length, [la, lb] = lastRes.result.drawn[0];
+  await pg.click("#lnDrop");
+  await place();
+  const mid = scr([(la[0] + lb[0]) / 2, (la[1] + lb[1]) / 2]);
+  await pg.mouse.click(mid[0], mid[1]);
+  ok(/\(1\)/.test(await pg.textContent("#lnApply")), "«Убрать линию»: щелчок по линии — одна правка");
+  await pg.click("#lnAdd");
+  await place();
+  const p0 = scr([IW * 0.1, IH * 0.1]), p1 = scr([IW * 0.35, IH * 0.12]);
+  await pg.mouse.move(p0[0], p0[1]); await pg.mouse.down();
+  for (let t = 1; t <= 10; t++) await pg.mouse.move(p0[0] + ((p1[0] - p0[0]) * t) / 10, p0[1] + ((p1[1] - p0[1]) * t) / 10);
+  await pg.mouse.up();
+  ok(/\(2\)/.test(await pg.textContent("#lnApply")), "«Дорисовать линию»: проведённая линия — вторая правка");
+  lastRes = null;
+  await pg.click("#lnApply");
+  await pg.waitForFunction(() => /ошиб/.test(document.getElementById("status").textContent), null, { timeout: 300000 });
+  await pg.waitForTimeout(300);
+  const ed = lastRes && lastRes.result.edits;
+  ok(ed && ed.add.length === 1 && ed.drop.length === 1 && lastRes.result.drawn.length === n0, `разбор с правками: одна линия убрана, одна добавлена (линий ${lastRes && lastRes.result.drawn.length} из ${n0})`);
+  ok(!lastRes.result.drawn.some(([a, b]) => Math.hypot(a[0] - la[0], a[1] - la[1]) + Math.hypot(b[0] - lb[0], b[1] - lb[1]) < 4), "убранной линии в разборе нет");
   await pg.click("#quit");
   await pg.waitForTimeout(1500);
   ok((await pg.$eval("#off", (e) => !e.hidden)) && srv.exitCode !== null, "«Выключить» выключает приложение");

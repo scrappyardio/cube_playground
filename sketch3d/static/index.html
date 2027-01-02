@@ -37,6 +37,7 @@
   ul.issues { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px }
   ul.issues li { border-left:4px solid var(--line); background:#f7f8fa; border-radius:8px; padding:8px 10px; cursor:pointer }
   ul.issues li[data-sev="2"] { border-color:var(--bad) }
+  .lnedit .stage { cursor:crosshair; touch-action:none }
   ul.issues li[data-sev="1"] { border-color:var(--warn) }
   ul.issues li[data-sev="0"] { border-color:var(--ok); cursor:default }
   ul.issues li.on { outline:2px solid var(--accent) }
@@ -132,6 +133,12 @@
     <button id="byAnchor" class="go" disabled>Проверить по опоре</button>
     <button id="clearAnchor" disabled title="Убрать опору">×</button>
   </div>
+  <div class="grp" role="group" aria-label="Правка линий">
+    <button id="lnAdd" aria-pressed="false" disabled title="Программа не увидела линию (бледная, тонкая, слилась с соседней)? Проведи её поверх рисунка — она попадёт в разбор как есть">Дорисовать линию</button>
+    <button id="lnDrop" aria-pressed="false" disabled title="Щёлкни по распознанной линии, которая лишняя (рамка, помарка, склейка), — её не будет в разборе; ещё раз — вернуть">Убрать линию</button>
+    <button id="lnApply" class="go" disabled>Разобрать с правками</button>
+    <button id="lnClear" disabled title="Сбросить правки линий">×</button>
+  </div>
   <span id="status"></span>
 </div>
 <div class="off" id="off" hidden><div><h2>Приложение выключено</h2><p>Открой его снова ярлыком «Проверка перспективы». Рисунок на листе сохранится.</p></div></div>
@@ -197,6 +204,7 @@
       <button class="chip" data-l="fix" aria-pressed="true">Как надо</button>
       <button class="chip" data-l="bad" aria-pressed="true">Неверные линии</button>
       <button class="chip" data-l="ref" aria-pressed="true">Референс поверх</button>
+      <button class="chip" data-l="lines" aria-pressed="false" title="Линии, которые распознала программа (R): каждая — тонко, с точками на концах. Чего нет — то программа не увидела">Распознанные линии</button>
     </div>
     <div class="legend">
       <i style="border-color:var(--ok);border-top-style:dashed"></i><span>восстановленный предмет (тонко — невидимые рёбра)</span>
@@ -221,7 +229,7 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false, journal: [], live: localStorage.getItem("sketch3d.live") !== "0", mode: "image", strokes: [], tool: "pen", hist: [], fut: [], under: null, editing: false };
+  const S = { slot: "drw", ref: null, drw: null, view: null, intent: "auto", strict: "auto", anchors: [], picking: false, res: null, sel: null, layers: { model: true, fix: true, bad: true, ref: true }, busy: false, journal: [], live: localStorage.getItem("sketch3d.live") !== "0", mode: "image", strokes: [], tool: "pen", hist: [], fut: [], under: null, editing: false, edits: { add: [], drop: [] }, lnMode: null, lnTmp: null };
   try { const c = JSON.parse(localStorage.getItem("sketch3d.ui") || "{}"); S.intent = ["auto", "cube", "box", "cut", "boxes", "vps"].includes(c.intent) ? c.intent : c.cube ? "cube" : "auto"; S.strict = ["auto", "clean", "sketch", "rough"].includes(c.strict) ? c.strict : "auto"; Object.assign(S.layers, c.layers || {}); } catch {}
   if (S.layers.axes === undefined) S.layers.axes = true;
   const save = () => { try { localStorage.setItem("sketch3d.ui", JSON.stringify({ intent: S.intent, strict: S.strict, layers: S.layers })); } catch {} };
@@ -256,6 +264,14 @@
     $("byAnchor").disabled = !S.anchors.length || S.busy;
     $("byAnchor").textContent = S.anchors.length ? `Проверить по опоре (${S.anchors.length})` : "Проверить по опоре";
     $("clearAnchor").disabled = !S.anchors.length || S.busy;
+    const nEd = S.edits.add.length + S.edits.drop.length;
+    $("lnAdd").disabled = $("lnDrop").disabled = !S.res || S.busy;
+    $("lnAdd").setAttribute("aria-pressed", S.lnMode === "add");
+    $("lnDrop").setAttribute("aria-pressed", S.lnMode === "drop");
+    $("lnApply").disabled = !nEd || S.busy;
+    $("lnApply").textContent = nEd ? `Разобрать с правками (${nEd})` : "Разобрать с правками";
+    $("lnClear").disabled = !nEd || S.busy;
+    $("drwSlot").classList.toggle("lnedit", !!S.lnMode);
     document.querySelectorAll(".chip").forEach((b) => b.setAttribute("aria-pressed", !!S.layers[b.dataset.l]));
   }
   function status(t, spin) { $("status").innerHTML = (spin ? '<span class="spin"></span> ' : "") + esc(t); }
@@ -268,6 +284,7 @@
     } else {
       S.mode = "image"; S.editing = false;
       S.res = null; S.sel = null; S.anchors = []; S.picking = false;
+      S.edits = { add: [], drop: [] }; S.lnMode = null;
       draw();
       analyze();
     }
@@ -293,7 +310,9 @@
   async function analyze() {
     if (S.mode === "draw") {
       if (!S.strokes.length) return;
-      S.drw = exportPad(); S.editing = false;
+      const png0 = exportPad();
+      if (png0 !== S.drw) S.edits = { add: [], drop: [] };  // рисунок изменился — прежние правки линий к нему не относятся
+      S.drw = png0; S.editing = false; S.lnMode = null;
       S.res = null; S.sel = null; S.picking = false;
       draw();
     }
@@ -303,7 +322,7 @@
     $("issues").innerHTML = '<li data-sev="0"><h3>Разбираю…</h3><p>Ищу три направления рёбер, подгоняю предмет и камеру, пробую срезы.</p></li>';
     try {
       const png = await toPNG(S.drw);
-      const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, anchors: S.useAnchors ? S.anchors : [], intent: S.intent, strict: S.strict || "auto", view: S.view, source: S.mode === "draw" ? "pad" : "paste" }) });
+      const rsp = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ drawing: png, anchors: S.useAnchors ? S.anchors : [], intent: S.intent, strict: S.strict || "auto", view: S.view, source: S.mode === "draw" ? "pad" : "paste", edits: S.edits }) });
       const j = await rsp.json();
       if (j.error) throw new Error(j.error);
       // сразу — «как надо» целиком (если есть что исправлять)
@@ -432,6 +451,16 @@
         }
       });
     }
+    // распознанные линии (слой или правка линий): тонко, с точками на концах; правки — фиолетовым
+    if (r && (S.layers.lines || S.lnMode)) {
+      objs.forEach((o) => (o.drawn || []).forEach(([a, b]) => {
+        svg += seg(a, b, "", `stroke="#0e7c86" stroke-width="${1.3 * sw}" opacity="0.9"`);
+        for (const q of [a, b]) svg += `<circle cx="${q[0]}" cy="${q[1]}" r="${2.2 * sw}" fill="#0e7c86"/>`;
+      }));
+    }
+    for (const [a, b] of S.edits.drop) svg += seg(a, b, "", `stroke="#8a94a6" stroke-width="${3 * sw}" stroke-dasharray="${3 * sw} ${3 * sw}" opacity="0.95"`) + `<circle cx="${(a[0] + b[0]) / 2}" cy="${(a[1] + b[1]) / 2}" r="${5 * sw}" fill="#fff" stroke="#8a94a6" stroke-width="${1.5 * sw}"/><text x="${(a[0] + b[0]) / 2}" y="${(a[1] + b[1]) / 2 + 3.5 * sw}" font-size="${10 * sw}" text-anchor="middle" fill="#8a94a6" font-family="-apple-system,sans-serif">×</text>`;
+    for (const [a, b] of S.edits.add) svg += seg(a, b, "", `stroke="#8e44ad" stroke-width="${2.6 * sw}" stroke-linecap="round" opacity="0.95"`);
+    if (S.lnTmp) svg += seg(S.lnTmp[0], S.lnTmp[1], "", `id="lnTmp" stroke="#8e44ad" stroke-width="${2.6 * sw}" stroke-dasharray="${6 * sw} ${4 * sw}"`);
     // опорные рёбра — синим (выбранные сейчас и из замечаний)
     if (r) {
       const objsA = r.objects || [r];
@@ -658,6 +687,7 @@
   function startDrawing() {
     S.mode = "draw"; S.editing = true; S.slot = "drw";
     S.res = null; S.sel = null; S.anchors = []; S.picking = false;
+    S.edits = { add: [], drop: [] }; S.lnMode = null;
     $("scoreCard").hidden = $("jrow").hidden = $("good").hidden = true;
     $("issues").innerHTML = '<li data-sev="0"><h3>Нарисуй куб или коробку</h3><p>Разбор займёт от 10 секунд до 1–2 минут.</p></li>';
     ui(); draw(); status("Рисуй на листе. B — карандаш, L — прямая, D — невидимое, E — ластик, ⌘Z — отменить. Enter — разобрать.");
@@ -707,6 +737,8 @@
     // слои разбора: T — лучи, H — горизонт, пробел — «как надо»
     if (S.res && !(S.mode === "draw" && S.editing) && !mod) {
       if (k === "3") return $("view3d").click();
+      if (k === "r") { S.layers.lines = !S.layers.lines; save(); ui(); draw(); return; }
+      if (e.key === "Escape" && S.lnMode) { S.lnMode = null; S.lnTmp = null; ui(); draw(); status(""); return; }
       if (k === "t" || k === "h") { const l = k === "t" ? "rays" : "horizon"; S.layers[l] = !S.layers[l]; save(); ui(); draw(); return; }
       if (e.key === " ") { e.preventDefault(); const i = (S.list || []).findIndex((x) => x.kind === "fix_all"); if (i >= 0) { S.sel = S.sel === i ? null : i; draw(); list(); } return; }
     }
@@ -751,6 +783,7 @@
     const entry = { id, t: Date.now(), score: sc.score, grade: sc.grade, summary: sc.summary, intent: S.intent, strict: S.strict, source: S.mode === "draw" ? "pad" : "paste",
       issues: S.res.issues.filter((i) => i.sev >= 1 && i.kind !== "fix_all").slice(0, 3).map((i) => i.title), thumb: await thumb() };
     if (S.mode === "draw") entry.strokes = S.strokes; else entry.drawing = S.drw;
+    if (S.edits.add.length || S.edits.drop.length) entry.edits = S.edits;  // правки линий — чтобы разбор можно было повторить
     // рисовал по образцу — его номер: по нему известно, каким куб должен быть
     if (SMP.on && !(SMP.ref && S.ref)) entry.sample = { seed: SMP.seed, box: S.intent === "box" };
     await jCall("/journal/add", { entry });
@@ -976,7 +1009,7 @@
   document.querySelectorAll("[data-strict]").forEach((b) => (b.onclick = () => { S.strict = b.dataset.strict; save(); ui(); if (canCheck()) analyze(); }));
   $("again").onclick = () => { S.useAnchors = false; analyze(); };
   // опорные рёбра: щелчок по рисунку — ближайшая найденная линия (любого предмета листа)
-  $("pick").onclick = () => { S.picking = !S.picking; ui(); draw(); status(S.picking ? "Щёлкай по линиям, в которых уверен (ещё раз — убрать). Потом «Проверить по опоре»." : ""); };
+  $("pick").onclick = () => { S.picking = !S.picking; if (S.picking) S.lnMode = null; ui(); draw(); status(S.picking ? "Щёлкай по линиям, в которых уверен (ещё раз — убрать). Потом «Проверить по опоре»." : ""); };
   $("clearAnchor").onclick = () => { S.anchors = []; S.picking = false; ui(); draw(); };
   $("byAnchor").onclick = () => { S.picking = false; S.useAnchors = true; analyze(); };
   $("drwSlot").addEventListener("click", (e) => {
@@ -998,6 +1031,69 @@
     e.stopPropagation(); ui(); draw();
   }, true);
   document.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { S.layers[b.dataset.l] = !S.layers[b.dataset.l]; save(); ui(); draw(); }));
+  // правка линий на результате: дорисовать пропущенную, убрать лишнюю; координаты — разбора (как image у ответа)
+  const lnHint = { add: "Проведи линию, которую программа не увидела: нажми, протяни, отпусти. Потом «Разобрать с правками».",
+    drop: "Щёлкни по лишней распознанной линии (бирюзовые — то, что увидела программа); ещё раз — вернуть. Щелчок по своей фиолетовой — убрать её." };
+  const lnSet = (m) => { S.lnMode = S.lnMode === m ? null : m; if (S.lnMode) S.picking = false; ui(); draw(); status(S.lnMode ? lnHint[S.lnMode] : ""); };
+  $("lnAdd").onclick = () => lnSet("add");
+  $("lnDrop").onclick = () => lnSet("drop");
+  $("lnClear").onclick = () => { S.edits = { add: [], drop: [] }; ui(); draw(); status("Правки линий сброшены."); };
+  $("lnApply").onclick = () => { S.lnMode = null; S.useAnchors = false; analyze(); };
+  const imgPt = (e) => {
+    const svgEl = $("drwSlot").querySelector("svg"), r = S.res && S.res.result;
+    if (!svgEl || !r) return null;
+    const rc = svgEl.getBoundingClientRect();
+    return { p: [((e.clientX - rc.left) / rc.width) * r.image[0], ((e.clientY - rc.top) / rc.height) * r.image[1]], px: r.image[0] / rc.width };
+  };
+  const segD = (p, [a, b]) => {
+    const vx = b[0] - a[0], vy = b[1] - a[1], L2 = vx * vx + vy * vy || 1;
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / L2));
+    return Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy);
+  };
+  $("drwSlot").addEventListener("pointerdown", (e) => {
+    if (S.lnMode !== "add" || S.busy) return;
+    const q = imgPt(e);
+    if (!q) return;
+    e.preventDefault(); e.stopPropagation();
+    S.lnTmp = [q.p, q.p];
+    $("drwSlot").setPointerCapture(e.pointerId);
+  }, true);
+  $("drwSlot").addEventListener("pointermove", (e) => {
+    if (S.lnMode !== "add" || !S.lnTmp) return;
+    const q = imgPt(e);
+    if (!q) return;
+    S.lnTmp[1] = q.p;
+    const el = $("drwSlot").querySelector("#lnTmp");
+    if (el) { el.setAttribute("x2", q.p[0]); el.setAttribute("y2", q.p[1]); } else draw();
+  }, true);
+  $("drwSlot").addEventListener("pointerup", (e) => {
+    if (S.lnMode !== "add" || !S.lnTmp) return;
+    const q = imgPt(e), [a] = S.lnTmp;
+    const b = q ? q.p : S.lnTmp[1];
+    S.lnTmp = null;
+    if (q && Math.hypot(b[0] - a[0], b[1] - a[1]) > 8 * q.px) {
+      S.edits.add.push([a.map((v) => Math.round(v * 10) / 10), b.map((v) => Math.round(v * 10) / 10)]);
+      status(`Добавлено линий: ${S.edits.add.length}. Ещё — проводи дальше; готово — «Разобрать с правками».`);
+    }
+    ui(); draw();
+  }, true);
+  $("drwSlot").addEventListener("click", (e) => {
+    if (S.lnMode !== "drop" || !S.res) return;
+    const q = imgPt(e);
+    if (!q) return;
+    e.stopPropagation();
+    const tol = 12 * q.px;
+    // своя фиолетовая — убрать её; уже убранная — вернуть; иначе — ближайшая распознанная
+    let k = S.edits.add.findIndex((s) => segD(q.p, s) < tol);
+    if (k >= 0) { S.edits.add.splice(k, 1); ui(); draw(); return; }
+    k = S.edits.drop.findIndex((s) => segD(q.p, s) < tol);
+    if (k >= 0) { S.edits.drop.splice(k, 1); ui(); draw(); return; }
+    let best = null;
+    const r = S.res.result;
+    (r.objects || [r]).forEach((o) => (o.drawn || []).forEach((s) => { const d = segD(q.p, s); (!best || d < best.d) && (best = { d, s }); }));
+    if (best && best.d < tol) { S.edits.drop.push(best.s); status(`Убрано линий: ${S.edits.drop.length}. Готово — «Разобрать с правками».`); }
+    ui(); draw();
+  }, true);
   $("file").onchange = (e) => readFile(e.target.files[0]);
   $("json").onchange = (e) => readFile(e.target.files[0]);
   $("paste").onclick = async () => {

@@ -87,7 +87,7 @@ def main(argv):
         path = os.path.join(out, name + ".png")
         open(path, "wb").write(png)
         res = app.run({"drawing": "data:image/png;base64," + base64.b64encode(png).decode(), "intent": e.get("intent", "auto"),
-                       "strict": e.get("strict", "auto"), "source": "pad" if e.get("strokes") else "paste"})
+                       "strict": e.get("strict", "auto"), "source": "pad" if e.get("strokes") else "paste", "edits": e.get("edits")})
         render(path, res["result"], os.path.join(out, name + "_разбор.png"))
         sc = res.get("score") or {}
         errs = [i["title"] for i in res["issues"] if i["sev"] >= 2 and i["kind"] != "fix_all"]

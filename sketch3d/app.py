@@ -97,7 +97,12 @@ def run(payload: dict) -> dict:
         if pad:
             strict = "sketch"
         anchors = [[int(a[0]), int(a[1])] for a in (payload.get("anchors") or []) if isinstance(a, (list, tuple)) and len(a) == 2][:12]
-        r = analyze(path, strict=strict, intent=intent, anchors=anchors or None)
+        # правки линий на странице результата: убрать распознанные, добавить свои (координаты разбора)
+        ed = payload.get("edits") or {}
+        seg_ok = lambda q: isinstance(q, (list, tuple)) and len(q) == 2 and all(isinstance(p, (list, tuple)) and len(p) == 2 for p in q)  # noqa: E731
+        edits = {k: [[[float(v) for v in p] for p in q] for q in (ed.get(k) or []) if seg_ok(q)][:200] for k in ("add", "drop")}
+        r = analyze(path, strict=strict, intent=intent, anchors=anchors or None, edits=edits if edits["add"] or edits["drop"] else None)
+        r["edits"] = edits
         res = {"result": r, "issues": explain_sheet(r, cube_intent=cube), "sec": None}
         # балл: задуман куб — или «не знаю», а получилась коробка с почти равными рёбрами
         objs = r["objects"] if "objects" in r else [r]
