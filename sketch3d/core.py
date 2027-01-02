@@ -1372,6 +1372,23 @@ def analyze(path: str, cuts: bool = True, cube_intent: bool = False, strict: str
     objs = split(D)
     if len(objs) == 1:
         r = analyze_drawing(D, cuts, cube_intent, strict, intent, anchors=[a[1] for a in (anchors or []) if a[0] == 0])
+        if PARTS and intent in ("auto", "boxes") and not anchors and r.get("kind") == "boxes" and len(r.get("bad", [])) >= PARTS_MIN_BAD:
+            # несколько коробок с общей камерой не сошлись — может, это предметы вплотную, у каждого свой поворот
+            rp = analyze_parts(D, cuts, strict)
+            if rp is not None:
+                # сравнение — по баллу (как его видит пользователь): он учитывает, насколько промахнулась каждая линия,
+                # а не только сколько их (у несошедшихся коробок «повёрнуто на 85°» — одна линия, как и «на 4°»)
+                from sketch3d.explain import explain_sheet
+                from sketch3d.score import score_sheet
+
+                r["unchecked"] = unchecked_ink(D, [r])
+                sb = (score_sheet(r, explain_sheet(r), False) or {}).get("score", 0)
+                sp = (score_sheet(rp, explain_sheet(rp), False) or {}).get("score", 0)
+                # по частям — только если они заметно повёрнуты друг к другу: почти ровные должна объяснить общая камера
+                # (synth_multi/0026: сдвинутый угол при общей камере, части «повёрнуты» на 8,5° — ошибка пропадала)
+                if sp > sb and rp["parts_angle"] >= PARTS_MIN_ANGLE:
+                    rp["parts_vs_boxes"] = {"boxes_bad": len(r["bad"]), "boxes_score": sb, "parts_score": sp}
+                    return rp
         r["unchecked"] = unchecked_ink(D, [r])
         return r
     res = []
@@ -1381,6 +1398,91 @@ def analyze(path: str, cuts: bool = True, cube_intent: bool = False, strict: str
         r["bbox"] = [pts.min(0).tolist(), pts.max(0).tolist()]
         res.append(r)
     return {"objects": res, "lines": len(D.lines), "size": D.size, "image": [int(D.shape[1]), int(D.shape[0])], "unchecked": unchecked_ink(D, res)}
+
+
+PARTS = os.environ.get("SK_PARTS", "1") == "1"  # «несколько коробок» не сошлись — разбор по частям, у каждой своя камера
+PARTS_MIN_BAD = 3  # …если у них столько неверных линий и больше
+PARTS_MIN_ANGLE = float(os.environ.get("SK_PARTS_MIN_ANGLE", "10"))  # …и части повёрнуты друг к другу хотя бы на столько
+PARTS_U = 0.4  # часть годится, если её форма не объясняет не больше такой доли линий (выбор — по баллу)
+PARTS_ANGLE = float(os.environ.get("SK_PARTS_ANGLE", "5"))  # части повёрнуты друг к другу больше — замечание
+
+
+def _explained(D: Drawing, r: dict) -> set:
+    """Линии D, лежащие на рёбрах разбора r (с выносом за угол)."""
+    A, B = np.array(r["A"], float), np.array(r["B"], float)
+    u = (B - A) / (np.linalg.norm(B - A, axis=1, keepdims=True) + 1e-9)
+    A2, B2 = A - u * OVERSHOOT * D.size, B + u * OVERSHOOT * D.size
+    tol = max(5.0, 0.025 * D.size)
+    out = set()
+    for k, l in enumerate(D.lines):
+        q = l["a"] + (l["b"] - l["a"]) * np.linspace(0, 1, 9)[:, None]
+        if seg_dist(q, A2, B2).min(1).max() <= tol:
+            out.add(k)
+    return out
+
+
+def analyze_parts(D: Drawing, cuts: bool, strict) -> dict | None:
+    """Предметы вплотную (стенка и коробка рядом), у каждого свой поворот: линии делятся на две группы по месту
+    (2-средних по серединам, с весом по длине); общее ребро — линия, которая обоими концами упирается в линии другой
+    группы, — в обеих. Каждая часть разбирается отдельно, как предметы на листе. None, если части не разбираются."""
+    Ms = np.array([(l["a"] + l["b"]) / 2 for l in D.lines])
+    w = np.array([l["len"] for l in D.lines])
+    if len(Ms) < 10:
+        return None
+    # начала — две самые далёкие друг от друга середины; 20 шагов k-средних
+    i0 = int(np.argmax(np.linalg.norm(Ms - Ms.mean(0), axis=1)))
+    i1 = int(np.argmax(np.linalg.norm(Ms - Ms[i0], axis=1)))
+    C_ = Ms[[i0, i1]].astype(float)
+    for _ in range(20):
+        lab = np.argmin(((Ms[:, None] - C_[None]) ** 2).sum(2), 1)
+        if (lab == 0).sum() < 4 or (lab == 1).sum() < 4:
+            return None
+        C_ = np.array([np.average(Ms[lab == j], axis=0, weights=w[lab == j]) for j in range(2)])
+    tol = max(5.0, 0.025 * D.size)
+    groups = []
+    for j in range(2):
+        mine = [k for k in range(len(D.lines)) if lab[k] == j]
+        ends = np.array([p for k in mine for p in (D.lines[k]["a"], D.lines[k]["b"])])
+        # общее ребро (из другой группы) упирается в линии этой группы обоими концами (сверху и снизу)
+        shared = [k for k in range(len(D.lines)) if lab[k] != j and max(np.linalg.norm(ends - D.lines[k]["a"], axis=1).min(), np.linalg.norm(ends - D.lines[k]["b"], axis=1).min()) <= 2 * tol]
+        groups.append(sorted(set(mine) | set(shared)))
+    res = []
+    for keep in groups:
+        Dk = _subset(D, keep)
+        r = analyze_drawing(Dk, cuts, False, strict, "auto", _auto=False)
+        if "A" not in r or unexplained_share(r) > PARTS_U:
+            return None
+        pts = np.array([p for l in Dk.lines for p in (l["a"], l["b"])])
+        r["bbox"] = [pts.min(0).tolist(), pts.max(0).tolist()]
+        r["part_lines"] = keep
+        res.append(r)
+    res.sort(key=lambda r: r["bbox"][0][0])
+    out = {"objects": res, "parts": True, "lines": len(D.lines), "size": D.size, "image": [int(D.shape[1]), int(D.shape[0])], "unchecked": unchecked_ink(D, res)}
+    # предметы одной сцены обычно стоят ровно друг к другу: тогда у них общие точки схода. Насколько повёрнуты
+    # (оси коробки можно переназвать — наименьший угол по 24 поворотам куба); заметно — замечание, как «своя камера»
+    ang = rel_angle(np.array(res[0]["R"]), np.array(res[1]["R"]))
+    out["parts_angle"] = ang
+    # для стендов (bench/synth_multi): неверные линии и «своя камера» — как у нескольких коробок
+    out["bad"] = [b for o in res for b in o.get("bad", [])]
+    out["own_camera"] = [{"box": 1, "angle": ang, "flag": bool(ang > PARTS_ANGLE), "cost_own": 0.0}]
+    return out
+
+
+def rel_angle(R0, R1) -> float:
+    """Угол между поворотами двух коробок с точностью до переназывания осей (24 поворота куба), градусы."""
+    from itertools import permutations, product
+
+    best = 180.0
+    for perm in permutations(range(3)):
+        for sg in product((-1, 1), repeat=3):
+            S = np.zeros((3, 3))
+            for i, (j, g) in enumerate(zip(perm, sg)):
+                S[j, i] = g
+            if np.linalg.det(S) < 0:
+                continue
+            M = R0.T @ R1 @ S
+            best = min(best, float(np.degrees(np.arccos(np.clip((np.trace(M) - 1) / 2, -1, 1)))))
+    return best
 
 
 def unchecked_ink(D: Drawing, objs: list) -> list:
@@ -1542,6 +1644,7 @@ GUIDE_ANG = float(os.environ.get("SK_GUIDE_ANG", "3.0"))  # линия идёт 
 GUIDE_FAR = float(os.environ.get("SK_GUIDE_FAR", "0.12"))  # и уходит от предмета хотя бы на такую долю рисунка
 GUIDE_ANG2 = float(os.environ.get("SK_GUIDE_ANG2", "10"))  # небрежный луч у наброска: в точку схода не хуже стольких градусов,
 GUIDE_FAR2 = float(os.environ.get("SK_GUIDE_FAR2", "0.15"))  # …если уходит от предмета дальше (сдвинутый угол — до ~0,11)
+GUIDE_CORNER = os.environ.get("SK_GUIDE_CORNER", "1") == "1"  # дальний конец — угол с линией другого направления: не луч
 GUIDE_OUT = float(os.environ.get("SK_GUIDE_OUT", "2.0"))  # кандидат до подгонки: конец дальше стольких «радиусов»
 STYLE_NO_FAR = os.environ.get("SK_STYLE_NO_FAR", "1") == "1"  # «Авто»-строгость — без дальних линий (far_lines)
 
@@ -1551,11 +1654,13 @@ def vanishing(R, f, p):
     return [np.r_[f * R[0, a] + p[0] * R[2, a], f * R[1, a] + p[1] * R[2, a], R[2, a]] for a in range(3)]
 
 
-def guide_lines(D: Drawing, A, B, R, f, p, only=None, strict=None) -> set:
+def guide_lines(D: Drawing, A, B, R, f, p, only=None, strict=None, others=None) -> set:
     """Вспомогательные построения: линия идёт в точку схода модели и заметно выходит за рёбра (луч от угла к
     точке схода, линия горизонта). Это не ребро, и как ребро она не проверяется. Повёрнутое ребро и рёбра у
     сдвинутого угла в точку схода не идут, поэтому ошибку это правило не прячет. only — проверить только эти линии
-    (из списка lines рисунка D или отдельного списка). strict — строгость: у набросков луч прощается небрежнее."""
+    (из списка lines рисунка D или отдельного списка). strict — строгость: у набросков луч прощается небрежнее.
+    Линия, дальний от модели конец которой сходится углом с линией другого направления (others — все линии рисунка),
+    — часть другого предмета (стенка рядом с коробкой), а не луч: луч кончается в пустоте или в точке схода."""
     if not GUIDES:
         return set()
     H = vanishing(R, f, p)
@@ -1566,6 +1671,24 @@ def guide_lines(D: Drawing, A, B, R, f, p, only=None, strict=None) -> set:
     # у аккуратного рисунка точки схода модели точны — как раньше; у наброска — до GUIDE_ANG2 (плавно по строгости)
     ang2 = blend({"clean": GUIDE_ANG, "sketch": GUIDE_ANG2, "rough": GUIDE_ANG2}, strict or STRICT)
     out = set()
+    pool = D.lines if others is None else others
+    fam = lambda l_: int(np.argmin([_angle(h[:2] - (l_["a"] + l_["b"]) / 2 * h[2], l_["b"] - l_["a"]) for h in H]))  # noqa: E731
+
+    def corner_far(l):
+        # дальний от модели конец — у конца линии другого направления (угол предмета, а не луч в пустоту)
+        ends = [l["a"], l["b"]]
+        dfar = [float(seg_dist(np.atleast_2d(e), A2, B2).min()) for e in ends]
+        e = ends[int(np.argmax(dfar))]
+        if max(dfar) < 3 * tol:
+            return False
+        fk = fam(l)
+        for o in pool:
+            if o is l or o["len"] < 0.08 * D.size or _angle(o["b"] - o["a"], l["b"] - l["a"]) < 20:
+                continue
+            if min(np.linalg.norm(o["a"] - e), np.linalg.norm(o["b"] - e)) <= 1.5 * tol and fam(o) != fk:
+                return True
+        return False
+
     for k, l in items:
         if l["len"] < 0.08 * D.size:
             continue
@@ -1578,6 +1701,8 @@ def guide_lines(D: Drawing, A, B, R, f, p, only=None, strict=None) -> set:
         far = float((dq > tol).mean())
         # и уходит далеко от предмета: повёрнутое ребро, под которое подстроилась модель, тоже может идти почти в
         # точку схода, но отходит от модели лишь на несколько процентов рисунка
+        if GUIDE_CORNER and far >= 0.15 and corner_far(l):
+            continue
         if far >= 0.15 and far * l["len"] >= 0.05 * D.size and dq.max() >= GUIDE_FAR * D.size and ang <= GUIDE_ANG:
             out.add(k)
         # небрежный луч: точка схода модели у наброска неточна, и луч в неё смотрит с ошибкой в несколько градусов;
@@ -1840,7 +1965,7 @@ def _without_guides(D, cand, cuts, cube_intent, strict, intent, anchors):
         return None
     r, D2 = res
     A, B = np.array(r["A"], float), np.array(r["B"], float)
-    ver = guide_lines(D2, A, B, np.array(r["R"]), r["f"], np.array(r["p"]), only=[(k, D.lines[k]) for k in cand], strict=strict)
+    ver = guide_lines(D2, A, B, np.array(r["R"]), r["f"], np.array(r["p"]), only=[(k, D.lines[k]) for k in cand], strict=strict, others=D.lines)
     if not ver:
         return None
     if len(ver) < len(cand):

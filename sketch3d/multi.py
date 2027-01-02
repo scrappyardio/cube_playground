@@ -304,6 +304,35 @@ def seed_next(D, x, K, rest):
     return seeds
 
 
+def seed_rest(D, x, rest):
+    """Начало новой коробки по необъяснённым линиям: одна коробка core, подогнанная только по ним (своя камера), —
+    в общую камеру: оси — по самому близкому направлению общего поворота, размеры — по ним же, место — там же на
+    картинке и того же видимого размера. Начала seed_next (та же камера, несколько вытянутостей наугад) у коробки,
+    повёрнутой к зрителю иначе, чем первая (стенка и коробка вплотную), застревают в чужой позе."""
+    from dataclasses import replace
+
+    from scipy.optimize import linear_sum_assignment
+    from scipy.spatial.transform import Rotation
+
+    if len(rest) < 5:
+        return []
+    Dj = replace(D, lines=[D.lines[k] for k in rest])
+    ini = core.starts(Dj)
+    fs = core.fit_spec(Dj, Spec(False), ini, keep=1) if ini else None
+    if fs is None:
+        return []
+    dr, Rr, tr, fr, pr = core.unpack(fs[0], Spec(False))
+    Rs = Rotation.from_rotvec(x[0:3]).as_matrix()
+    f, p = float(np.exp(x[3])), x[4:6]
+    _, perm = linear_sum_assignment(-np.abs(Rs.T @ Rr))  # общая ось i ↔ ось perm[i] коробки по остатку
+    d = dr[perm]
+    d = d / np.prod(d) ** (1 / 3)
+    c = fr * tr[:2] / tr[2] + pr  # середина коробки на картинке
+    Z = tr[2] * f / fr  # тот же видимый размер при общем фокусе
+    t = np.r_[(c - p) / f * Z, Z]
+    return [np.r_[x, np.log(d[0]), np.log(d[1]), t]]
+
+
 def grow(D, x, verbose=False):
     """От K=1 (x — общие параметры и первая коробка) — добавлять коробки, пока каждая заметно помогает."""
     K = 1
@@ -321,7 +350,7 @@ def grow(D, x, verbose=False):
         M2 = MultiFit(D, K + 1)
         free_new = np.arange(G + B * K, G + B * (K + 1))
         cand = []
-        for s0 in seed_next(D, x, K, rest):
+        for s0 in seed_next(D, x, K, rest) + (seed_rest(D, x, rest) if SEED_REST else []):
             xs, c = M2.run(s0, free=free_new, nfev=30)
             cand.append((c, xs))
         cand.sort(key=lambda q: q[0])
@@ -340,6 +369,7 @@ def grow(D, x, verbose=False):
     return K, x, cost, M
 
 
+SEED_REST = os.environ.get("SK_SEED_REST", "1") == "1"  # начало новой коробки — по одной коробке на остатке
 SPLIT_K = 2  # частей рисунка (3 — то же качество, но дольше)
 
 
